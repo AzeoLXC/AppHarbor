@@ -71,11 +71,14 @@ fun View.applySystemBarInsets(left: Int, top: Int, right: Int, bottom: Int) {
         val safeInsets = insets.getInsets(
             WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
         )
+        // Keep bottom navigation and actions above the keyboard. On API < 30
+        // there is no IME inset type, so the platform resize behaviour applies.
+        val imeBottom = insets.getInsets(WindowInsets.Type.ime()).bottom
         view.setPadding(
             left + safeInsets.left,
             top + safeInsets.top,
             right + safeInsets.right,
-            bottom + safeInsets.bottom
+            bottom + maxOf(safeInsets.bottom, imeBottom)
         )
         insets
     }
@@ -118,6 +121,19 @@ fun actionButton(
     isAllCaps = false
     setTypeface(typeface, android.graphics.Typeface.BOLD)
     gravity = Gravity.CENTER
+    minWidth = context.dp(48f)
+    minimumWidth = context.dp(48f)
+    minHeight = context.dp(48f)
+    setPadding(context.dp(12f), context.dp(6f), context.dp(12f), context.dp(6f))
+    styleActionButton(active, danger)
+    setOnClickListener { onClick() }
+}
+
+// Restyle in place so filter, sort, and selection state changes do not need
+// to rebuild the surrounding page. isSelected exposes the active state to
+// accessibility services instead of relying on colour alone.
+fun Button.styleActionButton(active: Boolean, danger: Boolean = false) {
+    isSelected = active
     setTextColor(when {
         danger -> HarborPalette.danger
         active -> HarborPalette.onAccent
@@ -126,11 +142,6 @@ fun actionButton(
     backgroundTintList = ColorStateList.valueOf(
         if (active) HarborPalette.accent else HarborPalette.surfaceRaised
     )
-    minWidth = 0
-    minimumWidth = 0
-    minHeight = context.dp(48f)
-    setPadding(context.dp(12f), context.dp(6f), context.dp(12f), context.dp(6f))
-    setOnClickListener { onClick() }
 }
 
 fun View.useNativeSelectableBackground() {
