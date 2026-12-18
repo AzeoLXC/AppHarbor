@@ -49,19 +49,40 @@ jobs:
       # (including lintVitalRelease) without touching signing or secrets.
       # Separate steps so a failure identifies the exact validation task.
       - name: Run unit tests
-        run: bash ./gradlew --no-daemon --stacktrace testDebugUnitTest
+        run: bash ./gradlew --no-daemon --stacktrace testDebugUnitTest 2>&1 | tee /tmp/appharbor-unit.log; test ${PIPESTATUS[0]} -eq 0
 
       - name: Run lint
         if: always()
-        run: bash ./gradlew --no-daemon --stacktrace lintDebug
+        run: bash ./gradlew --no-daemon --stacktrace lintDebug 2>&1 | tee /tmp/appharbor-lint.log; test ${PIPESTATUS[0]} -eq 0
 
       - name: Build debug APK for validation
         if: always()
-        run: bash ./gradlew --no-daemon --stacktrace assembleDebug
+        run: bash ./gradlew --no-daemon --stacktrace assembleDebug 2>&1 | tee /tmp/appharbor-debug.log; test ${PIPESTATUS[0]} -eq 0
 
       - name: Build unsigned release APK for validation
         if: always()
-        run: bash ./gradlew --no-daemon --stacktrace assembleRelease
+        run: bash ./gradlew --no-daemon --stacktrace assembleRelease 2>&1 | tee /tmp/appharbor-release.log; test ${PIPESTATUS[0]} -eq 0
+
+      - name: Annotate validation failures
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          for name in ("unit", "lint", "debug", "release"):
+              path = Path(f"/tmp/appharbor-{name}.log")
+              if not path.exists():
+                  continue
+              lines = path.read_text(errors="replace").splitlines()
+              interesting = [
+                  line for line in lines
+                  if re.search(r"(^e: |error:|FAILURE:|What went wrong|^> |Lint found|Execution failed)", line)
+              ]
+              if interesting:
+                  message = "\n".join(interesting[:40])[:6000]
+                  message = message.replace("%", "%25").replace("\n", "%0A").replace("\r", "%0D")
+                  print(f"::error title={name} validation::{message}")
+          PY
 
       - name: Report APK sizes
         if: success()
