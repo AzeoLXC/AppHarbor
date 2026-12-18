@@ -1,52 +1,122 @@
 # AppHarbor
 
-AppHarbor is an Android app inventory and package utility. It gives you a searchable view of installed apps, lets you inspect package metadata, and provides APK import and export tools. The interface is built with Jetpack Compose Material 3 Expressive and uses Android's package APIs.
+AppHarbor is a native Android app inventory and package utility built with Kotlin and Jetpack Compose Material 3 Expressive. It provides a searchable view of installed packages, detailed package inspection, APK import and export tools, saved package lists, and optional root-powered package actions.
 
-## What it can do
+Current version: **1.0.1** (`versionCode 2`)
 
-- Search installed apps by display name or package ID.
-- Filter user, system, and disabled packages, and sort by name or last update.
-- Inspect app version, install dates, requested permissions, and declared activities, services, receivers, and providers.
-- Open an app or its Android settings page.
-- Inspect and install one APK file at a time through Android's package installer.
-- Export selected apps' base and split APK files to a ZIP archive.
-- Save package selections as local lists for later use.
-- Run package actions with root access: enable, disable, force stop, clear app data, or uninstall for the current user.
-- Open Android's Usage Access settings.
+## Screenshots
+
+| Apps | Tools | Lists | Package details | Settings |
+| --- | --- | --- | --- | --- |
+| <img src="docs/screenshots/apps.jpg" alt="AppHarbor Apps inventory" width="180"> | <img src="docs/screenshots/tools.jpg" alt="AppHarbor Tools screen" width="180"> | <img src="docs/screenshots/lists.jpg" alt="AppHarbor Lists screen" width="180"> | <img src="docs/screenshots/package-details.jpg" alt="AppHarbor package details" width="180"> | <img src="docs/screenshots/settings.jpg" alt="AppHarbor Settings screen" width="180"> |
+
+## Features
+
+- Browse the complete installed-package inventory with user, system, and disabled package counts.
+- Search by app label or package ID.
+- Filter by all, user, system, or disabled packages.
+- Sort by name or most recently updated.
+- Select multiple packages for export, saved lists, and batch root actions.
+- Inspect package metadata, including:
+  - version name and version code;
+  - first-install and last-update dates;
+  - base and split APK paths;
+  - requested permissions and grant state;
+  - activities, services, receivers, and providers.
+- Open an app or its Android app-info page directly from package details.
+- Inspect a single APK before installing it through Android's package installer.
+- Export selected apps' base and readable split APK files to a ZIP archive.
+- Save package selections as local lists and reapply them later.
+- Refresh the inventory and open Android Usage Access settings.
+- Follow the system theme or force light or dark mode.
+- Use Android dynamic color on supported devices, with a built-in Material 3 fallback palette.
+- Adapt between bottom navigation on compact screens and a navigation rail on wider screens.
+
+## Root actions
+
+Root is optional. AppHarbor works as an inventory, inspection, import, export, and saved-list tool without it.
+
+When a root manager is available, AppHarbor can request authorization through `su` for these confirmed actions:
+
+- force stop;
+- enable or disable;
+- clear app data;
+- uninstall for the current user.
+
+Root actions can change or remove apps and their data. AppHarbor asks for confirmation before running them, but the final decision and its consequences remain with the device owner.
 
 ## Requirements
 
 - Android 7.0 (API 24) or newer.
-- Root access for root-only package actions. AppHarbor requests authorization from the device's `su` manager when an action is run.
-- For builds: JDK 21 and Android SDK Platform 37.1 with Build Tools 36.0.0.
+- Root access only for root-powered package actions.
+- For local builds: JDK 21, Android SDK Platform 37.1, and Android SDK Build Tools 36.0.0.
 
-AppHarbor targets Android 15 (API 35) and compiles against Android 17.1 (API 37.1). It requests `QUERY_ALL_PACKAGES` to show a device-wide app inventory and `REQUEST_INSTALL_PACKAGES` for APK installs. Distribution platforms may apply additional package visibility or installation policies.
+AppHarbor targets Android 15 (API 35) and compiles against API 37.1.
 
-## Build
+## Download
 
-The project uses the Gradle Wrapper (Gradle 9.9.0). From the project root, run:
+Signed APK builds are published on the [GitHub Releases page](https://github.com/AzeoLXC/AppHarbor/releases).
+
+Release tags use the `vYYYYMMDD-<6-character-commit-SHA>` format. The APK asset is named `AppHarbor-vYYYYMMDD-<6-character-commit-SHA>.apk`.
+
+## Permissions and privacy
+
+AppHarbor requests only two Android permissions:
+
+- `QUERY_ALL_PACKAGES`: required to build a device-wide inventory of user and system packages.
+- `REQUEST_INSTALL_PACKAGES`: required to hand an inspected APK to Android's package installer.
+
+AppHarbor does not request the `INTERNET` permission. Settings and saved lists stay in local app storage, and Android backup is disabled for the app.
+
+Distribution platforms may apply additional package-visibility or APK-installation policies.
+
+## Important behavior and limitations
+
+- APK inspection and installation support one `.apk` file at a time. Android App Bundles and multi-APK install sets are not supported as inputs.
+- Installation is handled by Android's package installer, which may show its own confirmation screens.
+- APK export copies the base APK and readable split APK files exposed by Android. It does not back up private app data.
+- Export reports exported and skipped packages instead of treating a partial or empty archive as a complete success.
+- Saved lists store package IDs, not APK files or app data. Packages that are no longer installed are reported as missing.
+- AppHarbor does not provide private app-data backup or restore, app-op editing, component editing, tracker analysis, remote ADB access, network-policy controls, or usage-history reports.
+
+## Build from source
+
+Clone the repository and build the debug APK with the Gradle Wrapper:
 
 ```bash
 bash ./gradlew assembleDebug
 ```
 
-The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
+The debug APK is written to:
 
-## Important behavior
+```text
+app/build/outputs/apk/debug/app-debug.apk
+```
 
-- APK installation is handed to Android's package installer, which may display its own confirmation screens. AppHarbor can inspect one `.apk` file; app bundles and multi-APK install sets are not supported as inputs.
-- APK export copies the base APK and any readable split APK files exposed by Android. It does not back up private app data.
-- Root actions require an installed root manager and can change or remove apps and their data. AppHarbor asks for confirmation before running them.
-- Saved lists and settings are stored locally on the device.
-- AppHarbor does not provide private app-data backup or restore, app-op or component editors, tracker analysis, remote ADB access, network-policy controls, or usage-history reports.
+Run the local validation tasks with:
 
-## GitHub Actions
+```bash
+bash ./gradlew testDebugUnitTest lintDebug assembleDebug assembleRelease
+```
 
-The Android build workflow validates the Gradle Wrapper, sets up JDK 21 and Android SDK Platform 37.1, runs unit tests and lint, then builds debug and release APKs on pushes, pull requests, or manual runs. It uploads the APK as the `appharbor-debug-apk` artifact for 14 days.
+Release builds use R8 minification and resource shrinking. Without signing properties, `assembleRelease` produces an unsigned release APK for validation.
 
-Pushes to `main` create a GitHub Release when release signing is configured. The release title and tag use `vYYYYMMDD-<6-character-commit-SHA>` (UTC), for example `v20261107-a1b2c3`. The release contains only the signed APK asset, named `AppHarbor-vYYYYMMDD-<6-character-commit-SHA>.apk`. Without signing configuration, Actions uploads a debug APK artifact for inspection and skips publishing a GitHub Release; debug APKs from separate runners cannot reliably update one another.
+## Project structure
 
-To enable signed releases, generate a keystore locally and keep it out of the repository:
+AppHarbor is a single-module Android project:
+
+- `app/src/main/java/dev/appharbor/` contains the Activity, ViewModel, repository, archive handling, preferences, and root controller.
+- `app/src/main/java/dev/appharbor/ui/` contains the Compose shell, dialogs, shared components, screens, icons, and Material 3 Expressive theme.
+- `app/src/test/` contains JVM unit tests for UI state and package-selection logic.
+- `docs/screenshots/` contains the README screenshots.
+
+The app uses a single `ComponentActivity`, a ViewModel with `StateFlow`, and typed in-app destinations. It does not use Navigation Compose, Hilt, DataStore, Coil, or the extended Material icons dependency.
+
+## GitHub Actions and signed releases
+
+The Android workflow runs on pushes, pull requests, and manual dispatches. It validates the Gradle Wrapper, installs JDK 21 and Android SDK Platform 37.1, runs unit tests and lint, builds debug and unsigned release APKs, reports APK sizes, and uploads a versioned APK artifact.
+
+Pushes to `main` publish a GitHub Release when release signing is configured. To enable signed releases, generate a keystore locally and keep it outside the repository:
 
 ```bash
 keytool -genkeypair -v -storetype JKS -keystore appharbor-release.jks -alias appharbor -keyalg RSA -keysize 2048 -validity 10000
@@ -57,10 +127,10 @@ Add these repository Actions secrets under **Settings → Secrets and variables 
 
 - `APPHARBOR_KEYSTORE_BASE64`: output from the `base64` command.
 - `APPHARBOR_KEYSTORE_PASSWORD`: keystore password.
-- `APPHARBOR_KEY_ALIAS`: `appharbor` (or the alias selected above).
+- `APPHARBOR_KEY_ALIAS`: `appharbor`, or the alias selected above.
 - `APPHARBOR_KEY_PASSWORD`: key password.
 
-Keep a secure backup of the keystore and passwords. Android requires the same signing key for future APK updates.
+Keep a secure backup of the keystore and passwords. Android requires the same signing key for future APK updates. Without signing configuration, Actions uploads a debug APK artifact and skips GitHub Release publication.
 
 ## License
 
