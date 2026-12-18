@@ -126,6 +126,9 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
     private val _effects = Channel<AppEffect>(Channel.BUFFERED)
     val effects = _effects.receiveAsFlow()
 
+    private val _messages = Channel<String>(Channel.BUFFERED)
+    val messages = _messages.receiveAsFlow()
+
     private var refreshJob: Job? = null
     private var pendingRefresh = false
     private var detailsJob: Job? = null
@@ -568,7 +571,7 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun message(message: String) {
-        viewModelScope.launch { _effects.send(AppEffect.Message(message)) }
+        viewModelScope.launch { _messages.send(message) }
     }
 
     suspend fun loadIcon(packageName: String, archivePath: String? = null): Bitmap? =
