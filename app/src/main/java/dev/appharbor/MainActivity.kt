@@ -1,5 +1,6 @@
 package dev.appharbor
 
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -53,8 +54,18 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-    private val installReceiver = InstallStatusReceiver { success, message ->
-        viewModel.onInstallFeedback(success, message)
+    private val installReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != InstallStatusReceiver.ACTION_FEEDBACK) return
+            viewModel.onInstallFeedback(
+                success = intent.getBooleanExtra(
+                    InstallStatusReceiver.EXTRA_SUCCESS,
+                    false
+                ),
+                message = intent.getStringExtra(InstallStatusReceiver.EXTRA_MESSAGE)
+                    ?: "Install finished."
+            )
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -258,7 +269,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun registerInstallReceiver() {
-        val filter = IntentFilter(InstallStatusReceiver.ACTION_INSTALL_STATUS)
+        val filter = IntentFilter(InstallStatusReceiver.ACTION_FEEDBACK)
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(installReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         } else {
