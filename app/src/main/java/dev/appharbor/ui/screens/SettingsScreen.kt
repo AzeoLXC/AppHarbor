@@ -36,6 +36,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.appharbor.AppSettings
+import dev.appharbor.BuildConfig
 import dev.appharbor.ThemeMode
 import dev.appharbor.ui.components.AppIcons
 import dev.appharbor.ui.components.ScreenHeader
@@ -155,7 +156,7 @@ fun SettingsScreen(
                 Spacer(Modifier.width(12.dp))
                 Column {
                     Text(
-                        text = "AppHarbor 1.0.0",
+                        text = "AppHarbor ${BuildConfig.VERSION_NAME}",
                         style = MaterialTheme.typography.titleMedium
                     )
                     Text(
