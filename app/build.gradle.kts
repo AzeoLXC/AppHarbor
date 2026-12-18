@@ -44,6 +44,8 @@ android {
 
     buildTypes {
         release {
+            isMinifyEnabled = true
+            isShrinkResources = true
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
             }
@@ -63,8 +65,8 @@ android {
     lint {
         abortOnError = true
         checkReleaseBuilds = true
-        // Records only the pre-existing RootController NewApi errors.
-        // Remove the baseline entries when that backend debt is fixed.
+        // Keep only narrowly scoped legacy findings that cannot be fixed
+        // without changing core package-inventory behavior.
         baseline = file("lint-baseline.xml")
     }
 }
@@ -78,7 +80,6 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.tooling.preview)
-    implementation(libs.androidx.recyclerview)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
     testImplementation(libs.junit)
