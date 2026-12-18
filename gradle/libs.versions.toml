@@ -4,7 +4,6 @@ kotlin = "2.2.10"
 compose-bom = "2026.12.00"
 activity = "1.13.0"
 lifecycle = "2.11.1"
-recyclerview = "1.4.0"
 junit = "4.13.2"
 
 [libraries]
@@ -17,7 +16,6 @@ androidx-compose-material3 = { group = "androidx.compose.material3", name = "mat
 androidx-compose-ui = { group = "androidx.compose.ui", name = "ui" }
 androidx-compose-ui-tooling = { group = "androidx.compose.ui", name = "ui-tooling" }
 androidx-compose-ui-tooling-preview = { group = "androidx.compose.ui", name = "ui-tooling-preview" }
-androidx-recyclerview = { group = "androidx.recyclerview", name = "recyclerview", version.ref = "recyclerview" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 
 [plugins]
