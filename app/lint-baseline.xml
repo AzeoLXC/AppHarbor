@@ -1,11 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  Narrow baseline for pre-existing lint errors in excluded backend paths only.
+  Narrow baseline for pre-existing lint errors only.
   Process.waitFor(timeout, unit) and Process.destroyForcibly() require API 26 while minSdk is 23, so root
   actions remain at risk on API 23-25. This baseline does not fix that bug;
   it records the known backend debt so the new lint gate can catch new
-  regressions. Remove these entries when RootController is fixed in a
+  regressions. Remove those entries when RootController is fixed in a
   dedicated backend change.
+  QUERY_ALL_PACKAGES is intentional: broad installed-package inventory is
+  AppHarbor's core feature, so a <queries> declaration cannot replace it.
+  Baselining the lint error does not change or fix the permission; it only
+  records the deliberate choice so the gate catches new regressions.
 -->
 <issues format="6" by="lint 9.5.0" type="baseline" client="gradle" dependencies="false" name="AGP (9.5.0)" variant="all" version="9.5.0">
 
@@ -51,6 +55,17 @@
             file="src/main/java/dev/appharbor/MainActivity.kt"
             line="148"
             column="13"/>
+    </issue>
+
+    <issue
+        id="QueryAllPackagesPermission"
+        message="A `&lt;queries&gt;` declaration should generally be used instead of QUERY_ALL_PACKAGES; see https://g.co/dev/packagevisibility for details"
+        errorLine1="    &lt;uses-permission android:name=&quot;android.permission.QUERY_ALL_PACKAGES&quot; /&gt;"
+        errorLine2="                     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/AndroidManifest.xml"
+            line="2"
+            column="22"/>
     </issue>
 
 </issues>
