@@ -76,7 +76,7 @@ jobs:
               lines = path.read_text(errors="replace").splitlines()
               interesting = [
                   line for line in lines
-                  if re.search(r"(^e: |error:|FAILURE:|What went wrong|^> |Lint found|Execution failed)", line)
+                  if re.search(r"(^e: |error:|FAILURE:|What went wrong|Lint found|Execution failed|\.kt:[0-9]+|\.xml:[0-9]+)", line)
               ]
               if interesting:
                   message = "\n".join(interesting[:40])[:6000]
