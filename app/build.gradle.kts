@@ -49,8 +49,17 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+
+    lint {
+        abortOnError = true
+        checkReleaseBuilds = true
+        // Records only the pre-existing RootController NewApi errors.
+        // Remove the baseline entries when that backend debt is fixed.
+        baseline = file("lint-baseline.xml")
+    }
 }
 
 dependencies {
     implementation("androidx.recyclerview:recyclerview:1.4.0")
+    testImplementation("junit:junit:4.13.2")
 }
