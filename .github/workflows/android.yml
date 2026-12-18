@@ -71,6 +71,7 @@ jobs:
             stat --printf='- Debug: %s bytes\n' app/build/outputs/apk/debug/app-debug.apk
             stat --printf='- Release (unsigned validation build): %s bytes\n' app/build/outputs/apk/release/app-release-unsigned.apk
           } >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=APK sizes::Debug $(stat --printf='%s' app/build/outputs/apk/debug/app-debug.apk) bytes; release unsigned $(stat --printf='%s' app/build/outputs/apk/release/app-release-unsigned.apk) bytes"
 
       - name: Upload test and lint reports on failure
         if: failure()
