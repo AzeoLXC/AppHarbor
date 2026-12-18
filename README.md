@@ -1,6 +1,6 @@
 # AppHarbor
 
-AppHarbor is an Android app inventory and package utility. It gives you a searchable view of installed apps, lets you inspect package metadata, and provides APK import and export tools. The interface is built with native Android views and uses Android's package APIs.
+AppHarbor is an Android app inventory and package utility. It gives you a searchable view of installed apps, lets you inspect package metadata, and provides APK import and export tools. The interface is built with Jetpack Compose Material 3 Expressive and uses Android's package APIs.
 
 ## What it can do
 
@@ -16,11 +16,11 @@ AppHarbor is an Android app inventory and package utility. It gives you a search
 
 ## Requirements
 
-- Android 6.0 (API 23) or newer.
+- Android 7.0 (API 24) or newer.
 - Root access for root-only package actions. AppHarbor requests authorization from the device's `su` manager when an action is run.
-- For builds: JDK 21 and Android SDK Platform 36 with Build Tools 36.0.0.
+- For builds: JDK 21 and Android SDK Platform 37.1 with Build Tools 36.0.0.
 
-AppHarbor targets Android 15 (API 35) and compiles against Android 16 (API 36). It requests `QUERY_ALL_PACKAGES` to show a device-wide app inventory and `REQUEST_INSTALL_PACKAGES` for APK installs. Distribution platforms may apply additional package visibility or installation policies.
+AppHarbor targets Android 15 (API 35) and compiles against Android 17.1 (API 37.1). It requests `QUERY_ALL_PACKAGES` to show a device-wide app inventory and `REQUEST_INSTALL_PACKAGES` for APK installs. Distribution platforms may apply additional package visibility or installation policies.
 
 ## Build
 
@@ -42,7 +42,7 @@ The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
 
 ## GitHub Actions
 
-The Android build workflow validates the Gradle Wrapper, sets up JDK 21 and Android SDK Platform 36, then builds the debug APK on pushes, pull requests, or manual runs. It uploads the APK as the `appharbor-debug-apk` artifact for 14 days.
+The Android build workflow validates the Gradle Wrapper, sets up JDK 21 and Android SDK Platform 37.1, runs unit tests and lint, then builds debug and release APKs on pushes, pull requests, or manual runs. It uploads the APK as the `appharbor-debug-apk` artifact for 14 days.
 
 Pushes to `main` create a GitHub Release when release signing is configured. The release title and tag use `vYYYYMMDD-<6-character-commit-SHA>` (UTC), for example `v20261107-a1b2c3`. The release contains only the signed APK asset, named `AppHarbor-vYYYYMMDD-<6-character-commit-SHA>.apk`. Without signing configuration, Actions uploads a debug APK artifact for inspection and skips publishing a GitHub Release; debug APKs from separate runners cannot reliably update one another.
 
