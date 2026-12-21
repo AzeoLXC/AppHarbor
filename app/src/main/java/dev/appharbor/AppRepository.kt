@@ -13,11 +13,20 @@ import android.graphics.drawable.Drawable
 import android.os.Build
 import android.util.LruCache
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 class AppRepository(context: Context) {
     private val appContext = context.applicationContext
     private val pm: PackageManager = appContext.packageManager
-    private val iconCache = LruCache<String, Bitmap>(ICON_CACHE_SIZE)
+
+    // Bounded by bytes, not entry count: a few oversized icons cannot push
+    // the cache far past its budget.
+    private val iconCache = object : LruCache<String, Bitmap>(ICON_CACHE_KB) {
+        override fun sizeOf(key: String, value: Bitmap): Int =
+            (value.byteCount / 1024).coerceAtLeast(1)
+    }
+    private val iconLocks = Array(ICON_LOCK_STRIPES) { Any() }
+    private val permissionProtection = ConcurrentHashMap<String, Int>()
 
     @Suppress("DEPRECATION")
     private val inspectionFlags =
@@ -26,13 +35,15 @@ class AppRepository(context: Context) {
             PackageManager.GET_SERVICES or
             PackageManager.GET_RECEIVERS or
             PackageManager.GET_PROVIDERS or
-            (if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES
-            else PackageManager.GET_SIGNATURES)
+            PackageManager.MATCH_DISABLED_COMPONENTS
 
+    // One PackageManager call for the whole inventory instead of one
+    // getPackageInfo round trip per package.
     fun installedApps(): List<AppSummary> =
-        installedApplications().mapNotNull { info ->
+        installedPackages().mapNotNull { info ->
+            val appInfo = info.applicationInfo ?: return@mapNotNull null
             runCatching {
-                summary(packageInfo(info.packageName, 0), info)
+                summary(info, appInfo, enabled = appInfo.enabled)
             }.getOrNull()
         }
 
@@ -52,30 +63,60 @@ class AppRepository(context: Context) {
         details(info, appInfo, archivePath = file.absolutePath)
     }.getOrNull()
 
+    fun cachedIcon(packageName: String, archivePath: String? = null): Bitmap? =
+        iconCache.get(iconKey(packageName, archivePath))
+
     fun icon(packageName: String, archivePath: String? = null): Bitmap? {
-        val key = archivePath?.let { "archive:$it" } ?: "package:$packageName"
+        val key = iconKey(packageName, archivePath)
         iconCache.get(key)?.let { return it }
-        val drawable = runCatching {
-            if (archivePath == null) {
-                pm.getApplicationIcon(packageName)
-            } else {
-                @Suppress("DEPRECATION")
-                val info = pm.getPackageArchiveInfo(archivePath, 0)
-                val appInfo = info?.applicationInfo ?: return@runCatching null
-                appInfo.sourceDir = archivePath
-                appInfo.publicSourceDir = archivePath
-                appInfo.loadIcon(pm)
-            }
-        }.getOrNull() ?: return null
-        return drawable.toBitmap().also { iconCache.put(key, it) }
+        // Dedupe concurrent loads of the same icon behind a striped lock.
+        synchronized(iconLocks[(key.hashCode() and Int.MAX_VALUE) % ICON_LOCK_STRIPES]) {
+            iconCache.get(key)?.let { return it }
+            val drawable = runCatching {
+                if (archivePath == null) {
+                    pm.getApplicationIcon(packageName)
+                } else {
+                    @Suppress("DEPRECATION")
+                    val info = pm.getPackageArchiveInfo(archivePath, 0)
+                    val appInfo = info?.applicationInfo ?: return@runCatching null
+                    appInfo.sourceDir = archivePath
+                    appInfo.publicSourceDir = archivePath
+                    appInfo.loadIcon(pm)
+                }
+            }.getOrNull() ?: return null
+            return drawable.toBitmap().also { iconCache.put(key, it) }
+        }
     }
 
-    private fun installedApplications(): List<ApplicationInfo> {
+    // Drop icons whose package changed version or disappeared, so an
+    // updated app does not keep showing its old icon.
+    fun invalidateIcons(previous: List<AppSummary>, current: List<AppSummary>) {
+        val currentByPackage = current.associateBy { it.packageName }
+        previous.forEach { old ->
+            val next = currentByPackage[old.packageName]
+            if (next == null ||
+                next.versionCode != old.versionCode ||
+                next.lastUpdateTime != old.lastUpdateTime
+            ) {
+                iconCache.remove(iconKey(old.packageName, null))
+            }
+        }
+    }
+
+    private fun iconKey(packageName: String, archivePath: String?): String =
+        if (archivePath == null) {
+            "package:$packageName"
+        } else {
+            val file = File(archivePath)
+            "archive:$archivePath:${file.length()}:${file.lastModified()}"
+        }
+
+    private fun installedPackages(): List<PackageInfo> {
         @Suppress("DEPRECATION")
         return if (Build.VERSION.SDK_INT >= 33) {
-            pm.getInstalledApplications(PackageManager.ApplicationInfoFlags.of(0L))
+            pm.getInstalledPackages(PackageManager.PackageInfoFlags.of(0L))
         } else {
-            pm.getInstalledApplications(0)
+            pm.getInstalledPackages(0)
         }
     }
 
@@ -88,7 +129,11 @@ class AppRepository(context: Context) {
         }
     }
 
-    private fun summary(info: PackageInfo, appInfo: ApplicationInfo): AppSummary {
+    private fun summary(
+        info: PackageInfo,
+        appInfo: ApplicationInfo,
+        enabled: Boolean = isEnabled(info.packageName, appInfo)
+    ): AppSummary {
         @Suppress("DEPRECATION")
         val legacyVersionCode = info.versionCode.toLong()
         return AppSummary(
@@ -99,7 +144,7 @@ class AppRepository(context: Context) {
             versionCode = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else legacyVersionCode,
             system = appInfo.flags and
                 (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0,
-            enabled = isEnabled(info.packageName, appInfo),
+            enabled = enabled,
             firstInstallTime = info.firstInstallTime,
             lastUpdateTime = info.lastUpdateTime,
             sourceApk = appInfo.sourceDir,
@@ -112,17 +157,20 @@ class AppRepository(context: Context) {
         appInfo: ApplicationInfo,
         archivePath: String? = null
     ): PackageDetails {
-        val permissions = info.requestedPermissions.orEmpty().map { permission ->
-            val declared = runCatching {
-                @Suppress("DEPRECATION")
-                pm.getPermissionInfo(permission, 0)
-            }.getOrNull()
-            val protection = declared?.protectionLevel ?: PermissionInfo.PROTECTION_NORMAL
+        val requested = info.requestedPermissions.orEmpty()
+        val requestedFlags = info.requestedPermissionsFlags
+        val permissions = requested.mapIndexed { index, permission ->
+            val protection = protectionLevel(permission)
+            val granted = archivePath == null && when {
+                requestedFlags != null && index < requestedFlags.size ->
+                    requestedFlags[index] and
+                        PackageInfo.REQUESTED_PERMISSION_GRANTED != 0
+                else -> pm.checkPermission(permission, info.packageName) ==
+                    PackageManager.PERMISSION_GRANTED
+            }
             PermissionRecord(
                 name = permission,
-                granted = archivePath == null &&
-                    pm.checkPermission(permission, info.packageName) ==
-                    PackageManager.PERMISSION_GRANTED,
+                granted = granted,
                 dangerous = (protection and PermissionInfo.PROTECTION_MASK_BASE) ==
                     PermissionInfo.PROTECTION_DANGEROUS
             )
@@ -139,6 +187,16 @@ class AppRepository(context: Context) {
             components = components,
             archivePath = archivePath
         )
+    }
+
+    private fun protectionLevel(permission: String): Int {
+        permissionProtection[permission]?.let { return it }
+        val declared = runCatching {
+            @Suppress("DEPRECATION")
+            pm.getPermissionInfo(permission, 0).protectionLevel
+        }.getOrNull() ?: return PermissionInfo.PROTECTION_NORMAL
+        permissionProtection[permission] = declared
+        return declared
     }
 
     private fun isEnabled(packageName: String, appInfo: ApplicationInfo): Boolean {
@@ -161,7 +219,11 @@ class AppRepository(context: Context) {
     )
 
     private fun Drawable.toBitmap(): Bitmap {
-        if (this is BitmapDrawable && bitmap != null) return bitmap
+        if (this is BitmapDrawable && bitmap != null &&
+            maxOf(bitmap.width, bitmap.height) <= ICON_SIZE_PX
+        ) {
+            return bitmap
+        }
         val width = intrinsicWidth.takeIf { it > 0 } ?: ICON_SIZE_PX
         val height = intrinsicHeight.takeIf { it > 0 } ?: ICON_SIZE_PX
         val scale = ICON_SIZE_PX.toFloat() / maxOf(width, height)
@@ -177,7 +239,8 @@ class AppRepository(context: Context) {
     }
 
     private companion object {
-        const val ICON_CACHE_SIZE = 160
+        const val ICON_CACHE_KB = 16 * 1024
         const val ICON_SIZE_PX = 144
+        const val ICON_LOCK_STRIPES = 16
     }
 }
