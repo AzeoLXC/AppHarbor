@@ -57,8 +57,8 @@ enum class RootAction(
     val destructive: Boolean = false
 ) {
     DISABLE("Disable packages", "pm disable-user --user 0", refreshAfter = true),
-    ENABLE("Enable packages", "pm enable", refreshAfter = true),
+    ENABLE("Enable packages", "pm enable --user 0", refreshAfter = true),
     FORCE_STOP("Force stop apps", "am force-stop --user 0", refreshAfter = false),
-    CLEAR_DATA("Clear app data", "pm clear", refreshAfter = false, destructive = true),
+    CLEAR_DATA("Clear app data", "pm clear --user 0", refreshAfter = false, destructive = true),
     UNINSTALL("Uninstall apps for user 0", "pm uninstall --user 0", refreshAfter = true, destructive = true)
 }
