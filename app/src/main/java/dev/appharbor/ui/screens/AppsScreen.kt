@@ -74,7 +74,8 @@ data class AppsActions(
     val onSaveSelection: () -> Unit,
     val onExportSelection: () -> Unit,
     val onBatchActions: () -> Unit,
-    val loadIcon: suspend (String, String?) -> Bitmap?
+    val loadIcon: suspend (String, String?) -> Bitmap?,
+    val cachedIcon: (String, String?) -> Bitmap?
 )
 
 @Composable
@@ -184,6 +185,7 @@ fun AppsScreen(
                         selectionMode = state.selectionMode,
                         showUpdatedDate = state.settings.sortByRecent,
                         loadIcon = actions.loadIcon,
+                        cachedIcon = actions.cachedIcon,
                         onClick = {
                             if (state.selectionMode) {
                                 actions.onToggleSelection(app.packageName)
@@ -452,6 +454,7 @@ private fun AppRow(
     selectionMode: Boolean,
     showUpdatedDate: Boolean,
     loadIcon: suspend (String, String?) -> Bitmap?,
+    cachedIcon: (String, String?) -> Bitmap?,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
@@ -494,6 +497,7 @@ private fun AppRow(
             AppIcon(
                 packageName = app.packageName,
                 loadIcon = loadIcon,
+                cachedIcon = cachedIcon,
                 size = 52.dp
             )
             Spacer(Modifier.width(14.dp))
