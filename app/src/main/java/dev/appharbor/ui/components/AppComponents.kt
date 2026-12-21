@@ -25,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,14 +44,19 @@ fun AppIcon(
     packageName: String,
     archivePath: String? = null,
     loadIcon: suspend (String, String?) -> Bitmap?,
+    cachedIcon: (String, String?) -> Bitmap? = { _, _ -> null },
     modifier: Modifier = Modifier,
     size: Dp = 48.dp
 ) {
+    val initialIcon = remember(packageName, archivePath) {
+        cachedIcon(packageName, archivePath)
+    }
     val bitmap by produceState<Bitmap?>(
-        initialValue = null,
+        initialValue = initialIcon,
         packageName,
         archivePath
     ) {
+        value = initialIcon
         value = loadIcon(packageName, archivePath)
     }
     Box(
