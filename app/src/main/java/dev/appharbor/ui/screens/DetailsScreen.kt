@@ -68,7 +68,8 @@ data class DetailsActions(
     val onRootAction: (RootAction, String) -> Unit,
     val onInstall: () -> Unit,
     val onCopy: (String, String) -> Unit,
-    val loadIcon: suspend (String, String?) -> Bitmap?
+    val loadIcon: suspend (String, String?) -> Bitmap?,
+    val cachedIcon: (String, String?) -> Bitmap?
 )
 
 @Composable
@@ -254,6 +255,7 @@ private fun DetailsHero(
                     packageName = app.packageName,
                     archivePath = details.archivePath,
                     loadIcon = actions.loadIcon,
+                    cachedIcon = actions.cachedIcon,
                     size = 72.dp
                 )
                 Spacer(Modifier.width(16.dp))
