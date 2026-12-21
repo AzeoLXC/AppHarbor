@@ -7,9 +7,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
@@ -367,8 +370,6 @@ private fun RootConfirmationDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit
 ) {
-    val packagePreview = dialog.packages.take(12).joinToString("\n")
-    val remaining = dialog.packages.size - 12
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = {
@@ -385,21 +386,38 @@ private fun RootConfirmationDialog(
         title = { Text(dialog.action.title + "?") },
         text = {
             Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(rootActionDescription(dialog.action, dialog.packages.size))
+                if (dialog.excludedPackages.isNotEmpty()) {
+                    Text(
+                        text = "Excluded critical package(s): " +
+                            dialog.excludedPackages.joinToString(", "),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
                 Surface(
                     shape = MaterialTheme.shapes.medium,
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = packagePreview +
-                            if (remaining > 0) "\n…and $remaining more" else "",
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(12.dp)
-                    )
+                    // Every target package stays inspectable before the
+                    // action is confirmed, however long the list is.
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 260.dp)
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        items(dialog.packages) { packageName ->
+                            Text(
+                                text = packageName,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(vertical = 2.dp)
+                            )
+                        }
+                    }
                 }
             }
         },
