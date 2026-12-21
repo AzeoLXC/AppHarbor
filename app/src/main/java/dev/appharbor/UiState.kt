@@ -1,5 +1,7 @@
 package dev.appharbor
 
+import java.util.Locale
+
 // Pure UI state logic. No Android framework types here so QA can unit test
 // filter, sort, selection, and saved-list handling on the JVM.
 
@@ -30,6 +32,12 @@ data class UiCounts(
 
 object UiStateLogic {
 
+    private data class Decorated<T>(
+        val item: T,
+        val labelKey: String,
+        val packageKey: String
+    )
+
     fun <T> filterAndSort(
         items: List<T>,
         query: String,
@@ -43,8 +51,18 @@ object UiStateLogic {
         enabled: (T) -> Boolean,
         lastUpdateTime: (T) -> Long
     ): List<T> {
-        val needle = query.trim().lowercase()
-        val filtered = items.filter { item ->
+        val needle = query.trim().lowercase(Locale.ROOT)
+        // Normalize each label/package once, then reuse the keys for both
+        // searching and sorting instead of lowercasing per comparison.
+        val decorated = items.map { item ->
+            Decorated(
+                item = item,
+                labelKey = label(item).lowercase(Locale.ROOT),
+                packageKey = packageName(item).lowercase(Locale.ROOT)
+            )
+        }
+        val filtered = decorated.filter { entry ->
+            val item = entry.item
             (includeSystem || !system(item)) &&
                 // Keep the existing rule: the Disabled filter stays usable
                 // even when disabled apps are hidden in Settings.
@@ -56,20 +74,21 @@ object UiStateLogic {
                     UiFilter.DISABLED -> !enabled(item)
                 } &&
                 (needle.isEmpty() ||
-                    label(item).lowercase().contains(needle) ||
-                    packageName(item).lowercase().contains(needle))
+                    entry.labelKey.contains(needle) ||
+                    entry.packageKey.contains(needle))
         }
-        return when (sort) {
+        val sorted = when (sort) {
             UiSort.NAME -> filtered.sortedWith(
-                compareBy<T> { label(it).lowercase() }
-                    .thenBy { packageName(it).lowercase() }
+                compareBy<Decorated<T>> { it.labelKey }
+                    .thenBy { it.packageKey }
             )
             UiSort.RECENT -> filtered.sortedWith(
-                compareByDescending<T> { lastUpdateTime(it) }
-                    .thenBy { label(it).lowercase() }
-                    .thenBy { packageName(it).lowercase() }
+                compareByDescending<Decorated<T>> { lastUpdateTime(it.item) }
+                    .thenBy { it.labelKey }
+                    .thenBy { it.packageKey }
             )
         }
+        return sorted.map { it.item }
     }
 
     fun toggleSelection(selected: Set<String>, packageName: String): Set<String> {
