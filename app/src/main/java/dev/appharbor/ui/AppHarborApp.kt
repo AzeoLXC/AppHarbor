@@ -215,7 +215,8 @@ private fun AppContent(
                 },
                 onInstall = viewModel::installArchive,
                 onCopy = onCopy,
-                loadIcon = viewModel::loadIcon
+                loadIcon = viewModel::loadIcon,
+                cachedIcon = viewModel::cachedIcon
             )
         )
         return
@@ -228,7 +229,7 @@ private fun AppContent(
                 onQueryChange = viewModel::setQuery,
                 onFilterChange = viewModel::setFilter,
                 onSortClick = { viewModel.showDialog(AppDialog.Sort) },
-                onRefresh = { viewModel.refreshInventory() },
+                onRefresh = { viewModel.refreshInventory(force = true) },
                 onResetFilters = viewModel::resetFilters,
                 onOpenApp = viewModel::openDetails,
                 onToggleSelection = viewModel::toggleSelection,
@@ -239,7 +240,8 @@ private fun AppContent(
                 onBatchActions = {
                     viewModel.showDialog(AppDialog.BatchActions)
                 },
-                loadIcon = viewModel::loadIcon
+                loadIcon = viewModel::loadIcon,
+                cachedIcon = viewModel::cachedIcon
             )
         )
         AppTab.TOOLS -> ToolsScreen(
@@ -247,7 +249,7 @@ private fun AppContent(
             actions = ToolsActions(
                 onInspectApk = viewModel::requestImport,
                 onExportSelection = viewModel::requestExport,
-                onRefresh = { viewModel.refreshInventory() },
+                onRefresh = { viewModel.refreshInventory(force = true) },
                 onUsageAccess = viewModel::openUsageAccess,
                 onOpenAppsFilter = { filter ->
                     viewModel.setFilter(filter)
