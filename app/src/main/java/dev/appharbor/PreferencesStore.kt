@@ -48,6 +48,47 @@ class PreferencesStore(context: Context) {
         }
     }
 
+    data class InstallFeedback(
+        val success: Boolean,
+        val message: String,
+        val timestamp: Long,
+        val id: Long = timestamp
+    )
+
+    // Committed synchronously: install feedback must survive the process
+    // being killed while Android's installer is in the foreground.
+    fun saveInstallFeedback(feedback: InstallFeedback) {
+        preferences.edit()
+            .putBoolean(KEY_INSTALL_SUCCESS, feedback.success)
+            .putString(KEY_INSTALL_MESSAGE, feedback.message)
+            .putLong(KEY_INSTALL_TIMESTAMP, feedback.timestamp)
+            .putLong(KEY_INSTALL_ID, feedback.id)
+            .commit()
+    }
+
+    fun consumeInstallFeedback(expectedId: Long? = null): InstallFeedback? {
+        val timestamp = preferences.getLong(KEY_INSTALL_TIMESTAMP, 0L)
+        if (timestamp == 0L) return null
+        val id = preferences.getLong(KEY_INSTALL_ID, timestamp)
+        if (expectedId != null && expectedId != id) return null
+        val feedback = InstallFeedback(
+            success = preferences.getBoolean(KEY_INSTALL_SUCCESS, false),
+            message = preferences.getString(KEY_INSTALL_MESSAGE, null)
+                ?: "Install finished.",
+            timestamp = timestamp,
+            id = id
+        )
+        preferences.edit()
+            .remove(KEY_INSTALL_SUCCESS)
+            .remove(KEY_INSTALL_MESSAGE)
+            .remove(KEY_INSTALL_TIMESTAMP)
+            .remove(KEY_INSTALL_ID)
+            .commit()
+        val expired = System.currentTimeMillis() - timestamp >
+            INSTALL_FEEDBACK_MAX_AGE_MS
+        return if (expired) null else feedback
+    }
+
     fun saveLists(lists: List<SavedList>) {
         val array = JSONArray()
         lists.forEach { list ->
@@ -66,5 +107,10 @@ class PreferencesStore(context: Context) {
         const val KEY_THEME_MODE = "theme_mode"
         const val KEY_DYNAMIC_COLOR = "dynamic_color"
         const val KEY_SAVED_LISTS = "saved_lists"
+        const val KEY_INSTALL_SUCCESS = "install_feedback_success"
+        const val KEY_INSTALL_MESSAGE = "install_feedback_message"
+        const val KEY_INSTALL_TIMESTAMP = "install_feedback_timestamp"
+        const val KEY_INSTALL_ID = "install_feedback_id"
+        const val INSTALL_FEEDBACK_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
     }
 }
