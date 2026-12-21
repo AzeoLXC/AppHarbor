@@ -6,19 +6,92 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Build
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.UUID
+import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 data class ExportResult(
-    val archive: File,
     val exportedPackages: Int,
     val skippedPackages: List<String>,
     val fileCount: Int
 )
+
+data class ExportEntry(
+    val packageName: String,
+    val sourcePath: String,
+    val entryName: String
+)
+
+data class ExportPlan(
+    val entries: List<ExportEntry>,
+    val exportedPackages: Int,
+    val skippedPackages: List<String>
+)
+
+// Pure export planning: a package is exported only when its base APK and
+// every split APK are readable, so a partial split set is never reported
+// as a successful backup.
+object ExportPlanner {
+    fun plan(
+        apps: List<AppSummary>,
+        isReadable: (String) -> Boolean
+    ): ExportPlan {
+        val entries = mutableListOf<ExportEntry>()
+        val skipped = mutableListOf<String>()
+        val usedEntryNames = mutableSetOf<String>()
+        var exportedPackages = 0
+
+        apps.distinctBy { it.packageName }.forEach { app ->
+            val base = app.sourceApk
+            val splits = app.splitApks.distinct()
+            val complete = base != null &&
+                isReadable(base) &&
+                splits.all(isReadable)
+            if (!complete) {
+                skipped += app.packageName
+                return@forEach
+            }
+
+            val packageEntries = mutableListOf<ExportEntry>()
+            packageEntries += ExportEntry(
+                packageName = app.packageName,
+                sourcePath = base,
+                entryName = uniqueName("${app.packageName}.apk", usedEntryNames)
+            )
+            splits.forEachIndexed { index, splitPath ->
+                val splitName = splitPath.substringAfterLast('/')
+                    .ifBlank { "split${index + 1}.apk" }
+                packageEntries += ExportEntry(
+                    packageName = app.packageName,
+                    sourcePath = splitPath,
+                    entryName = uniqueName(
+                        "${app.packageName}-$splitName",
+                        usedEntryNames
+                    )
+                )
+            }
+            entries += packageEntries
+            exportedPackages++
+        }
+        return ExportPlan(entries, exportedPackages, skipped)
+    }
+
+    private fun uniqueName(candidate: String, used: MutableSet<String>): String {
+        if (used.add(candidate)) return candidate
+        val stem = candidate.removeSuffix(".apk")
+        var suffix = 2
+        while (true) {
+            val next = "$stem-$suffix.apk"
+            if (used.add(next)) return next
+            suffix++
+        }
+    }
+}
 
 class ArchiveManager(context: Context) {
     private val appContext = context.applicationContext
@@ -29,7 +102,9 @@ class ArchiveManager(context: Context) {
             val input = appContext.contentResolver.openInputStream(uri)
                 ?: error("The file could not be opened.")
             input.use { stream ->
-                FileOutputStream(target).use { output -> stream.copyTo(output) }
+                FileOutputStream(target).use { output ->
+                    stream.copyTo(output, COPY_BUFFER_BYTES)
+                }
             }
             return target
         } catch (error: Exception) {
@@ -38,47 +113,52 @@ class ArchiveManager(context: Context) {
         }
     }
 
-    fun export(apps: List<AppSummary>): ExportResult {
-        val archive = File(appContext.cacheDir, "appharbor-${System.currentTimeMillis()}.zip")
+    // Streams the ZIP straight to the document the user picked. APK files
+    // are already compressed, so entries are stored without recompression
+    // and no intermediate archive is written to the cache.
+    fun export(apps: List<AppSummary>, destination: Uri): ExportResult {
+        val plan = ExportPlanner.plan(apps) { path ->
+            File(path).let { it.isFile && it.canRead() }
+        }
+        if (plan.exportedPackages == 0 || plan.entries.isEmpty()) {
+            error("No complete APK set was readable for export.")
+        }
+        val output = appContext.contentResolver.openOutputStream(destination, "wt")
+            ?: error("The destination could not be opened.")
+        val skipped = plan.skippedPackages.toMutableList()
         var exportedPackages = 0
         var fileCount = 0
-        val skipped = mutableListOf<String>()
-        try {
-            ZipOutputStream(FileOutputStream(archive)).use { zip ->
-                apps.forEach { app ->
-                    val paths = (listOfNotNull(app.sourceApk) + app.splitApks).distinct()
-                    val readable = paths.map(::File).filter { it.isFile && it.canRead() }
-                    if (readable.isEmpty()) {
-                        skipped += app.packageName
-                        return@forEach
-                    }
-                    readable.forEachIndexed { index, source ->
-                        val suffix = if (index == 0) ".apk" else "-split$index.apk"
-                        zip.putNextEntry(ZipEntry(app.packageName + suffix))
-                        FileInputStream(source).use { it.copyTo(zip) }
-                        zip.closeEntry()
-                        fileCount++
-                    }
-                    exportedPackages++
+        ZipOutputStream(BufferedOutputStream(output, COPY_BUFFER_BYTES)).use { zip ->
+            zip.setLevel(Deflater.NO_COMPRESSION)
+            plan.entries.groupBy { it.packageName }.forEach { (packageName, entries) ->
+                // Files can change between planning and copying; recheck the
+                // whole set so a package is never archived incomplete.
+                val stillComplete = entries.all { entry ->
+                    File(entry.sourcePath).let { it.isFile && it.canRead() }
                 }
+                if (!stillComplete) {
+                    skipped += packageName
+                    return@forEach
+                }
+                entries.forEach { entry ->
+                    zip.putNextEntry(ZipEntry(entry.entryName))
+                    FileInputStream(File(entry.sourcePath)).use { input ->
+                        input.copyTo(zip, COPY_BUFFER_BYTES)
+                    }
+                    zip.closeEntry()
+                    fileCount++
+                }
+                exportedPackages++
             }
-        } catch (error: Exception) {
-            archive.delete()
-            throw error
         }
-        if (exportedPackages == 0 || fileCount == 0) {
-            archive.delete()
-            error("No readable APK files were found.")
+        if (exportedPackages == 0) {
+            error("No complete APK set was readable for export.")
         }
-        return ExportResult(archive, exportedPackages, skipped, fileCount)
-    }
-
-    fun copyExport(archive: File, uri: Uri) {
-        val output = appContext.contentResolver.openOutputStream(uri, "w")
-            ?: error("The destination could not be opened.")
-        output.use { stream ->
-            FileInputStream(archive).use { it.copyTo(stream) }
-        }
+        return ExportResult(
+            exportedPackages = exportedPackages,
+            skippedPackages = skipped,
+            fileCount = fileCount
+        )
     }
 
     fun install(file: File) {
@@ -92,7 +172,9 @@ class ArchiveManager(context: Context) {
         try {
             installer.openSession(sessionId).use { session ->
                 session.openWrite("base.apk", 0, file.length()).use { output ->
-                    FileInputStream(file).use { input -> input.copyTo(output) }
+                    FileInputStream(file).use { input ->
+                        input.copyTo(output, COPY_BUFFER_BYTES)
+                    }
                     session.fsync(output)
                 }
                 val callback = Intent(appContext, InstallStatusReceiver::class.java)
@@ -111,5 +193,9 @@ class ArchiveManager(context: Context) {
         } finally {
             if (!committed) runCatching { installer.abandonSession(sessionId) }
         }
+    }
+
+    private companion object {
+        const val COPY_BUFFER_BYTES = 256 * 1024
     }
 }
