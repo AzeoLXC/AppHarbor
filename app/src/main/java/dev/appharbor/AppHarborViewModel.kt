@@ -6,7 +6,9 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,7 +43,8 @@ sealed interface AppDialog {
     data class ConfirmRoot(
         val action: RootAction,
         val packages: List<String>,
-        val closeDetailsAfterSuccess: Boolean = false
+        val closeDetailsAfterSuccess: Boolean = false,
+        val excludedPackages: List<String> = emptyList()
     ) : AppDialog
 
     data class Message(val title: String, val message: String) : AppDialog
@@ -77,38 +80,22 @@ data class AppUiState(
     val savedLists: List<SavedList> = emptyList(),
     val detailsState: DetailsState = DetailsState(),
     val busyOperations: Set<BusyOperation> = emptySet(),
-    val dialog: AppDialog? = null
+    val dialog: AppDialog? = null,
+    // Derived once per inventory/query/filter/settings change by the
+    // ViewModel, never recomputed during composition.
+    val shownApps: List<AppSummary> = emptyList(),
+    val counts: UiCounts = UiCounts(0, 0, 0, 0),
+    val totalSystem: Int = 0,
+    val totalUser: Int = 0,
+    val totalDisabled: Int = 0,
+    val installedPackages: InstalledPackageSet = InstalledPackageSet(emptySet())
 ) {
-    val shownApps: List<AppSummary>
-        get() = UiStateLogic.filterAndSort(
-            items = apps,
-            query = query,
-            filter = filter,
-            includeSystem = settings.includeSystem,
-            includeDisabled = settings.includeDisabled,
-            sort = if (settings.sortByRecent) UiSort.RECENT else UiSort.NAME,
-            label = { it.label },
-            packageName = { it.packageName },
-            system = { it.system },
-            enabled = { it.enabled },
-            lastUpdateTime = { it.lastUpdateTime }
-        )
-
-    val counts: UiCounts
-        get() {
-            val shown = shownApps
-            return UiStateLogic.counts(
-                total = apps.size,
-                shownSystem = shown.count { it.system },
-                shownCount = shown.size
-            )
-        }
-
-    val totalSystem: Int get() = apps.count { it.system }
-    val totalUser: Int get() = apps.size - totalSystem
-    val totalDisabled: Int get() = apps.count { !it.enabled }
     val isBusy: Boolean get() = busyOperations.isNotEmpty()
 }
+
+// Identity equality on purpose: comparing a 419-entry set on every state
+// update would cost more than the derived-state reuse saves.
+class InstalledPackageSet(val packages: Set<String>)
 
 class AppHarborViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = AppRepository(application)
@@ -129,10 +116,20 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
     private val _messages = Channel<String>(Channel.BUFFERED)
     val messages = _messages.receiveAsFlow()
 
+    private val ownPackage: String = application.packageName
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val iconDispatcher = Dispatchers.IO.limitedParallelism(4)
+
     private var refreshJob: Job? = null
     private var pendingRefresh = false
+    private var lastRefreshAt = 0L
     private var detailsJob: Job? = null
-    private var pendingExport: ExportResult? = null
+    private var detailsGeneration = 0
+    private var restored = false
+    private var pendingExportApps: List<AppSummary>? = null
+    private var lastInstallFeedbackId = 0L
+    private var refreshOnNextResume = false
 
     init {
         refreshInventory()
@@ -146,7 +143,11 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
         selectedPackages: Collection<String>,
         route: AppRoute
     ) {
-        _state.update {
+        // The ViewModel survives rotation, so only the first restore after
+        // process death may overwrite state or reload details.
+        if (restored) return
+        restored = true
+        updateState {
             it.copy(
                 tab = tab,
                 filter = filter,
@@ -163,23 +164,33 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun markRestored() {
+        restored = true
+    }
+
     fun selectTab(tab: AppTab) {
-        _state.update { it.copy(tab = tab, route = AppRoute.Main) }
+        updateState { it.copy(tab = tab, route = AppRoute.Main) }
     }
 
     fun setQuery(query: String) {
-        _state.update { it.copy(query = query) }
+        updateState { it.copy(query = query) }
     }
 
     fun setFilter(filter: UiFilter) {
-        _state.update { it.copy(filter = filter) }
+        updateState { it.copy(filter = filter) }
     }
 
     fun resetFilters() {
-        updateSettings {
-            it.copy(includeSystem = true, includeDisabled = true)
+        updateState {
+            it.copy(
+                settings = it.settings.copy(
+                    includeSystem = true,
+                    includeDisabled = true
+                ),
+                filter = UiFilter.ALL
+            )
         }
-        _state.update { it.copy(filter = UiFilter.ALL) }
+        preferences.saveSettings(_state.value.settings)
     }
 
     fun setSortByRecent(sortByRecent: Boolean) {
@@ -188,17 +199,16 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
-        val updated = transform(_state.value.settings)
-        preferences.saveSettings(updated)
-        _state.update { it.copy(settings = updated) }
+        updateState { it.copy(settings = transform(it.settings)) }
+        preferences.saveSettings(_state.value.settings)
     }
 
     fun enterSelectionMode() {
-        _state.update { it.copy(selectionMode = true) }
+        updateState { it.copy(selectionMode = true) }
     }
 
     fun toggleSelection(packageName: String) {
-        _state.update {
+        updateState {
             it.copy(
                 selectionMode = true,
                 selectedPackages = UiStateLogic.toggleSelection(
@@ -210,12 +220,12 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun clearSelection() {
-        _state.update { it.copy(selectionMode = false, selectedPackages = emptySet()) }
+        updateState { it.copy(selectionMode = false, selectedPackages = emptySet()) }
     }
 
     fun openDetails(packageName: String) {
         val route = AppRoute.PackageDetails(packageName)
-        _state.update { it.copy(route = route) }
+        updateState { it.copy(route = route) }
         loadDetails(route)
     }
 
@@ -225,7 +235,8 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
             viewModelScope.launch(Dispatchers.IO) { File(route.path).delete() }
         }
         detailsJob?.cancel()
-        _state.update {
+        detailsGeneration++
+        updateState {
             it.copy(route = AppRoute.Main, detailsState = DetailsState())
         }
     }
@@ -238,37 +249,46 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun refreshInventory(coalesceOnly: Boolean = false) {
+    fun refreshInventory(force: Boolean = false) {
         if (refreshJob?.isActive == true) {
-            if (!coalesceOnly) pendingRefresh = true
+            if (force) pendingRefresh = true
             return
         }
-        _state.update { it.copy(refreshing = true) }
+        val current = _state.value
+        val fresh = current.hasLoaded &&
+            current.inventoryError == null &&
+            System.currentTimeMillis() - lastRefreshAt < REFRESH_MIN_INTERVAL_MS
+        if (!force && fresh) return
+        updateState { it.copy(refreshing = true) }
         refreshJob = viewModelScope.launch {
-            val result = runCatching {
+            val result = runCatchingCancellable {
                 withContext(Dispatchers.IO) { repository.installedApps() }
             }
             var removedSelection = 0
-            _state.update { current ->
+            result.onSuccess { loaded ->
+                repository.invalidateIcons(_state.value.apps, loaded)
+                lastRefreshAt = System.currentTimeMillis()
+            }
+            updateState { state ->
                 result.fold(
                     onSuccess = { loaded ->
                         val available = loaded.mapTo(HashSet()) { it.packageName }
                         val kept = UiStateLogic.sanitizeSelection(
-                            current.selectedPackages,
+                            state.selectedPackages,
                             available
                         )
-                        removedSelection = current.selectedPackages.size - kept.size
-                        current.copy(
+                        removedSelection = state.selectedPackages.size - kept.size
+                        state.copy(
                             apps = loaded,
                             hasLoaded = true,
                             refreshing = false,
                             inventoryError = null,
                             selectedPackages = kept,
-                            selectionMode = current.selectionMode && kept.isNotEmpty()
+                            selectionMode = state.selectionMode && kept.isNotEmpty()
                         )
                     },
                     onFailure = { error ->
-                        current.copy(
+                        state.copy(
                             refreshing = false,
                             inventoryError = error.message
                                 ?: "Android did not return the package list."
@@ -284,17 +304,17 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
             }
             if (pendingRefresh) {
                 pendingRefresh = false
-                refreshInventory()
+                refreshInventory(force = true)
             }
         }
     }
 
     fun showDialog(dialog: AppDialog) {
-        _state.update { it.copy(dialog = dialog) }
+        updateState { it.copy(dialog = dialog) }
     }
 
     fun dismissDialog() {
-        _state.update { it.copy(dialog = null) }
+        updateState { it.copy(dialog = null) }
     }
 
     fun requestImport() {
@@ -308,7 +328,7 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun importApk(uri: Uri) {
         viewModelScope.launch {
-            val result = runCatching {
+            val result = runCatchingCancellable {
                 withContext(Dispatchers.IO) {
                     val file = archiveManager.copyImport(uri)
                     val details = repository.inspectArchive(file)
@@ -326,7 +346,7 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
                     if (previous is AppRoute.ArchiveDetails && previous.path != file.absolutePath) {
                         withContext(Dispatchers.IO) { File(previous.path).delete() }
                     }
-                    _state.update {
+                    updateState {
                         it.copy(
                             route = AppRoute.ArchiveDetails(file.absolutePath),
                             detailsState = DetailsState(details = details)
@@ -350,53 +370,30 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
         }
         if (!beginOperation(BusyOperation.EXPORT)) return
         dismissDialog()
-        viewModelScope.launch {
-            val result = runCatching {
-                withContext(Dispatchers.IO) { archiveManager.export(selected) }
-            }
-            result.fold(
-                onSuccess = { export ->
-                    pendingExport = export
-                    _effects.send(AppEffect.CreateExport)
-                },
-                onFailure = { error ->
-                    endOperation(BusyOperation.EXPORT)
-                    message(error.message ?: "Could not prepare the APK archive.")
-                }
-            )
-        }
+        pendingExportApps = selected
+        viewModelScope.launch { _effects.send(AppEffect.CreateExport) }
     }
 
     fun exportCancelled() {
-        val export = pendingExport
-        pendingExport = null
+        pendingExportApps = null
         endOperation(BusyOperation.EXPORT)
-        if (export != null) {
-            viewModelScope.launch(Dispatchers.IO) { export.archive.delete() }
-        }
     }
 
     fun completeExport(uri: Uri) {
-        val export = pendingExport
-        pendingExport = null
-        if (export == null) {
+        val selected = pendingExportApps
+        pendingExportApps = null
+        if (selected.isNullOrEmpty()) {
             endOperation(BusyOperation.EXPORT)
-            message("The archive is no longer available.")
+            message("The export selection is no longer available.")
             return
         }
         viewModelScope.launch {
-            val result = runCatching {
-                withContext(Dispatchers.IO) {
-                    try {
-                        archiveManager.copyExport(export.archive, uri)
-                    } finally {
-                        export.archive.delete()
-                    }
-                }
+            val result = runCatchingCancellable {
+                withContext(Dispatchers.IO) { archiveManager.export(selected, uri) }
             }
             endOperation(BusyOperation.EXPORT)
             result.fold(
-                onSuccess = {
+                onSuccess = { export ->
                     if (export.skippedPackages.isEmpty()) {
                         message(
                             "APK archive saved. ${export.exportedPackages} package(s), " +
@@ -408,14 +405,18 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
                                 title = "Archive saved with skipped packages",
                                 message = "Exported ${export.exportedPackages} package(s) " +
                                     "and ${export.fileCount} file(s).\n\nSkipped because " +
-                                    "no readable APK was found:\n" +
+                                    "the base or a split APK was not readable:\n" +
                                     export.skippedPackages.joinToString("\n")
                             )
                         )
                     }
                 },
-                onFailure = {
-                    message("Could not save the APK archive.")
+                onFailure = { error ->
+                    message(
+                        (error.message ?: "Could not save the APK archive.") +
+                            " A partial archive may remain at the destination;" +
+                            " delete it before retrying."
+                    )
                 }
             )
         }
@@ -434,7 +435,7 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
                 packages = selected.toList()
             )
             preferences.saveLists(updated)
-            _state.update { it.copy(savedLists = updated, dialog = null) }
+            updateState { it.copy(savedLists = updated, dialog = null) }
             message("List saved.")
         } finally {
             endOperation(BusyOperation.SAVE_LIST)
@@ -445,7 +446,7 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
         val sanitation = if (_state.value.hasLoaded) {
             UiStateLogic.sanitizeSavedList(
                 list.packages,
-                _state.value.apps.mapTo(HashSet()) { it.packageName }
+                _state.value.installedPackages.packages
             )
         } else {
             SavedListSanitation(list.packages.distinct(), 0)
@@ -469,7 +470,7 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
         missingCount: Int,
         addToCurrent: Boolean
     ) {
-        _state.update { current ->
+        updateState { current ->
             val selected = if (addToCurrent) {
                 current.selectedPackages + keptPackages
             } else {
@@ -496,7 +497,7 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
             candidate != index
         }
         preferences.saveLists(updated)
-        _state.update { it.copy(savedLists = updated, dialog = null) }
+        updateState { it.copy(savedLists = updated, dialog = null) }
         message("List deleted.")
     }
 
@@ -510,21 +511,44 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
             message("No valid package names were selected.")
             return
         }
-        showDialog(AppDialog.ConfirmRoot(action, safePackages, closeDetailsAfterSuccess))
+        val blocked = RootController.blockedPackages(action, safePackages, ownPackage)
+        val allowed = safePackages.filterNot { it in blocked }
+        if (allowed.isEmpty()) {
+            message(
+                "Blocked critical package(s): ${blocked.joinToString(", ")}"
+            )
+            return
+        }
+        showDialog(
+            AppDialog.ConfirmRoot(
+                action = action,
+                packages = allowed,
+                closeDetailsAfterSuccess = closeDetailsAfterSuccess,
+                excludedPackages = blocked
+            )
+        )
     }
 
     fun confirmRootAction(dialog: AppDialog.ConfirmRoot) {
-        dismissDialog()
+        // Keep the dialog if another root operation is already running, so
+        // the confirmation is not silently lost.
         if (!beginOperation(BusyOperation.ROOT)) return
+        dismissDialog()
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
-                RootController.runBatch(dialog.action.command, dialog.packages)
+                RootController.runBatch(dialog.action, dialog.packages, ownPackage)
             }
             endOperation(BusyOperation.ROOT)
+            val output = if (result.output.length > MAX_DIALOG_OUTPUT_CHARS) {
+                result.output.take(MAX_DIALOG_OUTPUT_CHARS) +
+                    "\n\n[Output truncated]"
+            } else {
+                result.output
+            }
             showDialog(
                 AppDialog.Message(
                     title = if (result.success) "Operation finished" else "Operation failed",
-                    message = result.output.take(3500)
+                    message = output
                 )
             )
             if (result.success && dialog.closeDetailsAfterSuccess) {
@@ -532,7 +556,7 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
             } else if (_state.value.route != AppRoute.Main) {
                 retryDetails()
             }
-            if (dialog.action.refreshAfter) refreshInventory()
+            if (dialog.action.refreshAfter) refreshInventory(force = true)
         }
     }
 
@@ -540,7 +564,7 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
         val route = _state.value.route as? AppRoute.ArchiveDetails ?: return
         if (!beginOperation(BusyOperation.INSTALL)) return
         viewModelScope.launch {
-            val result = runCatching {
+            val result = runCatchingCancellable {
                 withContext(Dispatchers.IO) { archiveManager.install(File(route.path)) }
             }
             endOperation(BusyOperation.INSTALL)
@@ -558,6 +582,9 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun openAppSettings(packageName: String) {
+        // The user may disable or uninstall there, so the next resume must
+        // bypass the refresh throttle.
+        refreshOnNextResume = true
         viewModelScope.launch { _effects.send(AppEffect.OpenAppSettings(packageName)) }
     }
 
@@ -565,25 +592,58 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch { _effects.send(AppEffect.OpenUsageAccess) }
     }
 
-    fun onInstallFeedback(success: Boolean, message: String) {
+    fun onInstallFeedback(
+        success: Boolean,
+        message: String,
+        timestamp: Long = 0L,
+        feedbackId: Long = timestamp
+    ) {
+        if (feedbackId != 0L) {
+            if (feedbackId == lastInstallFeedbackId) return
+            lastInstallFeedbackId = feedbackId
+            // Clear only the matching persisted copy, never another install's.
+            preferences.consumeInstallFeedback(expectedId = feedbackId)
+        }
         message(message)
-        if (success) refreshInventory()
+        if (success) refreshInventory(force = true)
+    }
+
+    fun onResume(refresh: Boolean) {
+        preferences.consumeInstallFeedback()?.let { feedback ->
+            onInstallFeedback(
+                feedback.success,
+                feedback.message,
+                feedback.timestamp,
+                feedback.id
+            )
+        }
+        if (refreshOnNextResume) {
+            refreshOnNextResume = false
+            refreshInventory(force = true)
+        } else if (refresh) {
+            refreshInventory()
+        }
     }
 
     fun message(message: String) {
         viewModelScope.launch { _messages.send(message) }
     }
 
+    fun cachedIcon(packageName: String, archivePath: String? = null): Bitmap? =
+        repository.cachedIcon(packageName, archivePath)
+
     suspend fun loadIcon(packageName: String, archivePath: String? = null): Bitmap? =
-        withContext(Dispatchers.IO) { repository.icon(packageName, archivePath) }
+        repository.cachedIcon(packageName, archivePath)
+            ?: withContext(iconDispatcher) { repository.icon(packageName, archivePath) }
 
     private fun loadDetails(route: AppRoute) {
         detailsJob?.cancel()
-        _state.update {
+        val generation = ++detailsGeneration
+        updateState {
             it.copy(detailsState = DetailsState(loading = true))
         }
         detailsJob = viewModelScope.launch {
-            val result = runCatching {
+            val result = runCatchingCancellable {
                 withContext(Dispatchers.IO) {
                     when (route) {
                         AppRoute.Main -> null
@@ -593,9 +653,12 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                 }
             }
-            if (_state.value.route != route) return@launch
+            // A cancelled or superseded load must never overwrite newer state.
+            if (generation != detailsGeneration || _state.value.route != route) {
+                return@launch
+            }
             val details = result.getOrNull()
-            _state.update {
+            updateState {
                 it.copy(
                     detailsState = if (details == null) {
                         DetailsState(
@@ -614,16 +677,87 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    private fun updateState(transform: (AppUiState) -> AppUiState) {
+        _state.update { current -> transform(current).derivedFrom(current) }
+    }
+
+    private fun AppUiState.derivedFrom(previous: AppUiState): AppUiState {
+        if (apps === previous.apps &&
+            query == previous.query &&
+            filter == previous.filter &&
+            settings.includeSystem == previous.settings.includeSystem &&
+            settings.includeDisabled == previous.settings.includeDisabled &&
+            settings.sortByRecent == previous.settings.sortByRecent
+        ) {
+            return copy(
+                shownApps = previous.shownApps,
+                counts = previous.counts,
+                totalSystem = previous.totalSystem,
+                totalUser = previous.totalUser,
+                totalDisabled = previous.totalDisabled,
+                installedPackages = previous.installedPackages
+            )
+        }
+        val shown = UiStateLogic.filterAndSort(
+            items = apps,
+            query = query,
+            filter = filter,
+            includeSystem = settings.includeSystem,
+            includeDisabled = settings.includeDisabled,
+            sort = if (settings.sortByRecent) UiSort.RECENT else UiSort.NAME,
+            label = { it.label },
+            packageName = { it.packageName },
+            system = { it.system },
+            enabled = { it.enabled },
+            lastUpdateTime = { it.lastUpdateTime }
+        )
+        var systemCount = 0
+        var disabledCount = 0
+        val installed = HashSet<String>(apps.size)
+        apps.forEach { app ->
+            if (app.system) systemCount++
+            if (!app.enabled) disabledCount++
+            installed += app.packageName
+        }
+        return copy(
+            shownApps = shown,
+            counts = UiStateLogic.counts(
+                total = apps.size,
+                shownSystem = shown.count { it.system },
+                shownCount = shown.size
+            ),
+            totalSystem = systemCount,
+            totalUser = apps.size - systemCount,
+            totalDisabled = disabledCount,
+            installedPackages = InstalledPackageSet(installed)
+        )
+    }
+
+    private suspend fun <T> runCatchingCancellable(
+        block: suspend () -> T
+    ): Result<T> = try {
+        Result.success(block())
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        Result.failure(error)
+    }
+
     private fun beginOperation(operation: BusyOperation): Boolean {
         if (operation in _state.value.busyOperations) {
             message("That operation is already running.")
             return false
         }
-        _state.update { it.copy(busyOperations = it.busyOperations + operation) }
+        updateState { it.copy(busyOperations = it.busyOperations + operation) }
         return true
     }
 
     private fun endOperation(operation: BusyOperation) {
-        _state.update { it.copy(busyOperations = it.busyOperations - operation) }
+        updateState { it.copy(busyOperations = it.busyOperations - operation) }
+    }
+
+    private companion object {
+        const val REFRESH_MIN_INTERVAL_MS = 30_000L
+        const val MAX_DIALOG_OUTPUT_CHARS = 3_500
     }
 }
