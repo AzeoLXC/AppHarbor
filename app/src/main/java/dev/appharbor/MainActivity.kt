@@ -63,7 +63,15 @@ class MainActivity : ComponentActivity() {
                     false
                 ),
                 message = intent.getStringExtra(InstallStatusReceiver.EXTRA_MESSAGE)
-                    ?: "Install finished."
+                    ?: "Install finished.",
+                timestamp = intent.getLongExtra(
+                    InstallStatusReceiver.EXTRA_TIMESTAMP,
+                    0L
+                ),
+                feedbackId = intent.getLongExtra(
+                    InstallStatusReceiver.EXTRA_FEEDBACK_ID,
+                    0L
+                )
             )
         }
     }
@@ -134,9 +142,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (hasResumedOnce) {
-            viewModel.refreshInventory(coalesceOnly = true)
-        }
+        viewModel.onResume(refresh = hasResumedOnce)
         hasResumedOnce = true
     }
 
@@ -170,7 +176,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun restoreState(savedInstanceState: Bundle?) {
-        if (savedInstanceState == null) return
+        if (savedInstanceState == null) {
+            // First launch: a later rotation must not replay a restore
+            // over the surviving ViewModel state.
+            viewModel.markRestored()
+            return
+        }
         val tab = runCatching {
             AppTab.valueOf(savedInstanceState.getString(KEY_TAB) ?: "")
         }.getOrDefault(AppTab.APPS)
