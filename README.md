@@ -2,7 +2,7 @@
 
 AppHarbor is a native Android app inventory and package utility built with Kotlin and Jetpack Compose Material 3 Expressive. It provides a searchable view of installed packages, detailed package inspection, APK import and export tools, saved package lists, and optional root-powered package actions.
 
-Current version: **1.0.1** (`versionCode 2`)
+Current version: **1.0.2** (`versionCode 3`)
 
 ## Screenshots
 
@@ -25,7 +25,7 @@ Current version: **1.0.1** (`versionCode 2`)
   - activities, services, receivers, and providers.
 - Open an app or its Android app-info page directly from package details.
 - Inspect a single APK before installing it through Android's package installer.
-- Export selected apps' base and readable split APK files to a ZIP archive.
+- Export selected apps' complete base and split APK sets to a ZIP archive.
 - Save package selections as local lists and reapply them later.
 - Refresh the inventory and open Android Usage Access settings.
 - Follow the system theme or force light or dark mode.
@@ -43,7 +43,7 @@ When a root manager is available, AppHarbor can request authorization through `s
 - clear app data;
 - uninstall for the current user.
 
-Root actions can change or remove apps and their data. AppHarbor asks for confirmation before running them, but the final decision and its consequences remain with the device owner.
+Root actions can change or remove apps and their data. AppHarbor asks for confirmation with the full package list before running them and blocks a small set of critical system packages, but the final decision and its consequences remain with the device owner.
 
 ## Requirements
 
@@ -74,7 +74,7 @@ Distribution platforms may apply additional package-visibility or APK-installati
 
 - APK inspection and installation support one `.apk` file at a time. Android App Bundles and multi-APK install sets are not supported as inputs.
 - Installation is handled by Android's package installer, which may show its own confirmation screens.
-- APK export copies the base APK and readable split APK files exposed by Android. It does not back up private app data.
+- APK export copies the base APK and every split APK exposed by Android. A package whose base or any split is unreadable is skipped and reported instead of being archived incomplete. Export does not back up private app data.
 - Export reports exported and skipped packages instead of treating a partial or empty archive as a complete success.
 - Saved lists store package IDs, not APK files or app data. Packages that are no longer installed are reported as missing.
 - AppHarbor does not provide private app-data backup or restore, app-op editing, component editing, tracker analysis, remote ADB access, network-policy controls, or usage-history reports.
