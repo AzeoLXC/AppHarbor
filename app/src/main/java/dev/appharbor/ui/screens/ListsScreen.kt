@@ -162,7 +162,7 @@ private fun SavedListCard(
     val sanitation = if (state.hasLoaded) {
         UiStateLogic.sanitizeSavedList(
             list.packages,
-            state.apps.mapTo(HashSet()) { it.packageName }
+            state.installedPackages.packages
         )
     } else {
         null
