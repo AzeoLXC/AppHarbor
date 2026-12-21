@@ -17,18 +17,43 @@ class InstallStatusReceiver : BroadcastReceiver() {
                 @Suppress("DEPRECATION")
                 intent.getParcelableExtra(Intent.EXTRA_INTENT)
             }
-            confirmation?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                ?.let { runCatching { context.startActivity(it) } }
+            val opened = confirmation != null && runCatching {
+                context.startActivity(
+                    confirmation.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }.isSuccess
+            if (!opened) {
+                deliver(
+                    context,
+                    success = false,
+                    message = "The install confirmation could not be opened."
+                )
+            }
             return
         }
         val success = status == PackageInstaller.STATUS_SUCCESS
         val message = if (success) "Install completed."
-        else intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "Install failed (status $status)."
+        else intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
+            ?: "Install failed (status $status)."
+        deliver(context, success, message)
+    }
+
+    // Persist first, then broadcast for the immediate case. The stored copy
+    // is consumed on the next resume if the process died in between, and
+    // the timestamp lets the UI drop the duplicate.
+    private fun deliver(context: Context, success: Boolean, message: String) {
+        val timestamp = System.currentTimeMillis()
+        val feedbackId = timestamp xor System.nanoTime()
+        PreferencesStore(context).saveInstallFeedback(
+            PreferencesStore.InstallFeedback(success, message, timestamp, feedbackId)
+        )
         context.sendBroadcast(
             Intent(ACTION_FEEDBACK)
                 .setPackage(context.packageName)
                 .putExtra(EXTRA_SUCCESS, success)
                 .putExtra(EXTRA_MESSAGE, message)
+                .putExtra(EXTRA_TIMESTAMP, timestamp)
+                .putExtra(EXTRA_FEEDBACK_ID, feedbackId)
         )
     }
 
@@ -37,5 +62,7 @@ class InstallStatusReceiver : BroadcastReceiver() {
         const val ACTION_FEEDBACK = "dev.appharbor.action.INSTALL_FEEDBACK"
         const val EXTRA_SUCCESS = "success"
         const val EXTRA_MESSAGE = "message"
+        const val EXTRA_TIMESTAMP = "timestamp"
+        const val EXTRA_FEEDBACK_ID = "feedback_id"
     }
 }
