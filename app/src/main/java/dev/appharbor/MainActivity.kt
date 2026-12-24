@@ -122,7 +122,16 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            BackHandler(enabled = true) {
+            // Only intercept back when there is in-app state to unwind.
+            // At the root, leaving the handler disabled keeps the system
+            // predictive-back gesture and animation working.
+            BackHandler(
+                enabled = state.dialog != null ||
+                    state.route != AppRoute.Main ||
+                    state.selectionMode ||
+                    state.selectedPackages.isNotEmpty() ||
+                    state.tab != AppTab.APPS
+            ) {
                 handleBack()
             }
 
@@ -218,7 +227,6 @@ class MainActivity : ComponentActivity() {
                         is AppEffect.OpenApp -> openApp(effect.packageName)
                         is AppEffect.OpenAppSettings ->
                             openAppSettings(effect.packageName)
-                        AppEffect.OpenUsageAccess -> openUsageAccess()
                         AppEffect.PickApk -> importLauncher.launch(
                             arrayOf(
                                 "application/vnd.android.package-archive",
@@ -263,14 +271,6 @@ class MainActivity : ComponentActivity() {
         )
         runCatching { startActivity(intent) }
             .onFailure { viewModel.message("Could not open Android app settings.") }
-    }
-
-    private fun openUsageAccess() {
-        runCatching {
-            startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
-        }.onFailure {
-            viewModel.message("Usage access settings are not available on this device.")
-        }
     }
 
     private fun copyText(label: String, value: String) {
