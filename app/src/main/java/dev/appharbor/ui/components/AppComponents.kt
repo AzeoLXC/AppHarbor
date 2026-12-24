@@ -37,27 +37,36 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 
 @Composable
 fun AppIcon(
     packageName: String,
     archivePath: String? = null,
-    loadIcon: suspend (String, String?) -> Bitmap?,
-    cachedIcon: (String, String?) -> Bitmap? = { _, _ -> null },
+    loadIcon: suspend (String, String?, Int) -> Bitmap?,
+    cachedIcon: (String, String?, Int) -> Bitmap? = { _, _, _ -> null },
     modifier: Modifier = Modifier,
     size: Dp = 48.dp
 ) {
-    val initialIcon = remember(packageName, archivePath) {
-        cachedIcon(packageName, archivePath)
+    val density = LocalDensity.current
+    val targetPx = remember(size, density) {
+        with(density) { size.roundToPx() }
+    }
+    val initialIcon = remember(packageName, archivePath, targetPx) {
+        cachedIcon(packageName, archivePath, targetPx)
     }
     val bitmap by produceState<Bitmap?>(
         initialValue = initialIcon,
         packageName,
-        archivePath
+        archivePath,
+        targetPx
     ) {
         value = initialIcon
-        value = loadIcon(packageName, archivePath)
+        // A cached icon needs no coroutine work at all while scrolling.
+        if (initialIcon == null) {
+            value = loadIcon(packageName, archivePath, targetPx)
+        }
     }
     Box(
         modifier = modifier
