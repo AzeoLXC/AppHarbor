@@ -13,6 +13,7 @@ import android.graphics.drawable.Drawable
 import android.os.Build
 import android.util.LruCache
 import java.io.File
+import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
 class AppRepository(context: Context) {
@@ -35,7 +36,13 @@ class AppRepository(context: Context) {
             PackageManager.GET_SERVICES or
             PackageManager.GET_RECEIVERS or
             PackageManager.GET_PROVIDERS or
-            PackageManager.MATCH_DISABLED_COMPONENTS
+            PackageManager.MATCH_DISABLED_COMPONENTS or
+            if (Build.VERSION.SDK_INT >= 28) {
+                PackageManager.GET_SIGNING_CERTIFICATES
+            } else {
+                @Suppress("DEPRECATION")
+                PackageManager.GET_SIGNATURES
+            }
 
     // One PackageManager call for the whole inventory instead of one
     // getPackageInfo round trip per package.
@@ -63,11 +70,18 @@ class AppRepository(context: Context) {
         details(info, appInfo, archivePath = file.absolutePath)
     }.getOrNull()
 
-    fun cachedIcon(packageName: String, archivePath: String? = null): Bitmap? =
-        iconCache.get(iconKey(packageName, archivePath))
+    fun cachedIcon(
+        packageName: String,
+        archivePath: String? = null,
+        targetPx: Int = ICON_SIZE_PX
+    ): Bitmap? = iconCache.get(iconKey(packageName, archivePath, targetPx))
 
-    fun icon(packageName: String, archivePath: String? = null): Bitmap? {
-        val key = iconKey(packageName, archivePath)
+    fun icon(
+        packageName: String,
+        archivePath: String? = null,
+        targetPx: Int = ICON_SIZE_PX
+    ): Bitmap? {
+        val key = iconKey(packageName, archivePath, targetPx)
         iconCache.get(key)?.let { return it }
         // Dedupe concurrent loads of the same icon behind a striped lock.
         synchronized(iconLocks[(key.hashCode() and Int.MAX_VALUE) % ICON_LOCK_STRIPES]) {
@@ -84,7 +98,7 @@ class AppRepository(context: Context) {
                     appInfo.loadIcon(pm)
                 }
             }.getOrNull() ?: return null
-            return drawable.toBitmap().also { iconCache.put(key, it) }
+            return drawable.toBitmap(iconBucket(targetPx)).also { iconCache.put(key, it) }
         }
     }
 
@@ -98,18 +112,31 @@ class AppRepository(context: Context) {
                 next.versionCode != old.versionCode ||
                 next.lastUpdateTime != old.lastUpdateTime
             ) {
-                iconCache.remove(iconKey(old.packageName, null))
+                ICON_BUCKETS.forEach { bucket ->
+                    iconCache.remove(iconKey(old.packageName, null, bucket))
+                }
             }
         }
     }
 
-    private fun iconKey(packageName: String, archivePath: String?): String =
-        if (archivePath == null) {
-            "package:$packageName"
+    // Icons render at the size the row actually shows on this display
+    // density, bucketed so nearby sizes share one cache entry.
+    private fun iconBucket(targetPx: Int): Int =
+        ICON_BUCKETS.firstOrNull { it >= targetPx } ?: ICON_BUCKETS.last()
+
+    private fun iconKey(
+        packageName: String,
+        archivePath: String?,
+        targetPx: Int
+    ): String {
+        val bucket = iconBucket(targetPx)
+        return if (archivePath == null) {
+            "package:$packageName:$bucket"
         } else {
             val file = File(archivePath)
-            "archive:$archivePath:${file.length()}:${file.lastModified()}"
+            "archive:$archivePath:${file.length()}:${file.lastModified()}:$bucket"
         }
+    }
 
     private fun installedPackages(): List<PackageInfo> {
         @Suppress("DEPRECATION")
@@ -181,12 +208,62 @@ class AppRepository(context: Context) {
             info.receivers.orEmpty().forEach { add(it.asRecord("Receiver")) }
             info.providers.orEmpty().forEach { add(it.asRecord("Provider")) }
         }
+        val installed = if (archivePath == null) {
+            null
+        } else {
+            runCatching { packageInfo(info.packageName, 0) }.getOrNull()
+        }
         return PackageDetails(
             summary = summary(info, appInfo),
             permissions = permissions,
             components = components,
-            archivePath = archivePath
+            archivePath = archivePath,
+            signerSha256 = signerSha256(info),
+            apkSizeBytes = apkSizeBytes(appInfo, archivePath),
+            targetSdk = appInfo.targetSdkVersion,
+            minSdk = appInfo.minSdkVersion,
+            installedVersionName = installed?.versionName,
+            installedVersionCode = installed?.let { versionCodeOf(it) }
         )
+    }
+
+    private fun versionCodeOf(info: PackageInfo): Long =
+        if (Build.VERSION.SDK_INT >= 28) {
+            info.longVersionCode
+        } else {
+            @Suppress("DEPRECATION")
+            info.versionCode.toLong()
+        }
+
+    private fun apkSizeBytes(appInfo: ApplicationInfo, archivePath: String?): Long {
+        val paths = if (archivePath != null) {
+            listOf(archivePath)
+        } else {
+            listOfNotNull(appInfo.sourceDir) +
+                appInfo.splitSourceDirs.orEmpty().toList()
+        }
+        return paths.sumOf { path ->
+            runCatching { File(path).length() }.getOrDefault(0L)
+        }
+    }
+
+    private fun signerSha256(info: PackageInfo): String? {
+        val certificate = runCatching {
+            if (Build.VERSION.SDK_INT >= 28) {
+                val signingInfo = info.signingInfo ?: return@runCatching null
+                val signers = if (signingInfo.hasMultipleSigners()) {
+                    signingInfo.apkContentsSigners
+                } else {
+                    signingInfo.signingCertificateHistory
+                }
+                signers?.firstOrNull()?.toByteArray()
+            } else {
+                @Suppress("DEPRECATION")
+                info.signatures?.firstOrNull()?.toByteArray()
+            }
+        }.getOrNull() ?: return null
+        val digest = MessageDigest.getInstance("SHA-256").digest(certificate)
+        return digest.joinToString(":") { byte -> "%02X".format(byte) }
     }
 
     private fun protectionLevel(permission: String): Int {
@@ -218,15 +295,15 @@ class AppRepository(context: Context) {
         enabled = enabled
     )
 
-    private fun Drawable.toBitmap(): Bitmap {
+    private fun Drawable.toBitmap(targetPx: Int): Bitmap {
         if (this is BitmapDrawable && bitmap != null &&
-            maxOf(bitmap.width, bitmap.height) <= ICON_SIZE_PX
+            maxOf(bitmap.width, bitmap.height) in 1..targetPx
         ) {
             return bitmap
         }
-        val width = intrinsicWidth.takeIf { it > 0 } ?: ICON_SIZE_PX
-        val height = intrinsicHeight.takeIf { it > 0 } ?: ICON_SIZE_PX
-        val scale = ICON_SIZE_PX.toFloat() / maxOf(width, height)
+        val width = intrinsicWidth.takeIf { it > 0 } ?: targetPx
+        val height = intrinsicHeight.takeIf { it > 0 } ?: targetPx
+        val scale = targetPx.toFloat() / maxOf(width, height)
         val targetWidth = (width * scale).toInt().coerceAtLeast(1)
         val targetHeight = (height * scale).toInt().coerceAtLeast(1)
         val bitmap = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
@@ -241,6 +318,7 @@ class AppRepository(context: Context) {
     private companion object {
         const val ICON_CACHE_KB = 16 * 1024
         const val ICON_SIZE_PX = 144
+        val ICON_BUCKETS = listOf(96, 144, 192, 288)
         const val ICON_LOCK_STRIPES = 16
     }
 }
