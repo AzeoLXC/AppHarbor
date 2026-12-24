@@ -11,109 +11,53 @@ on:
       - 'docs/**'
   workflow_dispatch:
 
+# Read-only by default. Only the publish job below can write, and it runs
+# solely for signed builds landing on main.
 permissions:
-  contents: write
+  contents: read
+
+# A newer push supersedes a queued validation run, but a main run that may
+# publish a release is never cancelled halfway.
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  debug-apk:
-    name: Build debug APK
+  build:
+    name: Build and validate
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      signing_available: ${{ steps.signing.outputs.available }}
+      release_tag: ${{ steps.versioned_apk.outputs.tag }}
+      apk_name: ${{ steps.versioned_apk.outputs.name }}
 
     steps:
       - name: Check out source
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Validate Gradle Wrapper
-        uses: gradle/actions/wrapper-validation@v6.4.1
+        uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
 
       - name: Set up JDK
-        uses: actions/setup-java@v6.1.0
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         with:
           distribution: temurin
           java-version: '21'
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
 
       - name: Install Android SDK packages
         run: sdkmanager --install "platforms;android-37.1" "build-tools;36.0.0"
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v6.4.1
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
 
-      - name: Report resolved Compose versions
-        run: |
-          bash ./gradlew --no-daemon :app:dependencyInsight \
-            --configuration debugRuntimeClasspath \
-            --dependency androidx.compose.material3:material3
-          bash ./gradlew --no-daemon buildEnvironment | \
-            grep -E 'com.android.tools.build:gradle|kotlin-gradle-plugin|compose-compiler-gradle-plugin' || true
-
-      # Runs before signing is prepared, so assembleRelease here has no
-      # signing properties and proves the unsigned release variant compiles
-      # (including lintVitalRelease) without touching signing or secrets.
-      # Separate steps so a failure identifies the exact validation task.
-      - name: Run unit tests
-        run: bash ./gradlew --no-daemon --stacktrace testDebugUnitTest 2>&1 | tee /tmp/appharbor-unit.log; test ${PIPESTATUS[0]} -eq 0
-
-      - name: Run lint
-        if: always()
-        run: bash ./gradlew --no-daemon --stacktrace lintDebug 2>&1 | tee /tmp/appharbor-lint.log; test ${PIPESTATUS[0]} -eq 0
-
-      - name: Build debug APK for validation
-        if: always()
-        run: bash ./gradlew --no-daemon --stacktrace assembleDebug 2>&1 | tee /tmp/appharbor-debug.log; test ${PIPESTATUS[0]} -eq 0
-
-      - name: Build unsigned release APK for validation
-        if: always()
-        run: bash ./gradlew --no-daemon --stacktrace assembleRelease 2>&1 | tee /tmp/appharbor-release.log; test ${PIPESTATUS[0]} -eq 0
-
-      - name: Annotate validation failures
-        if: failure()
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
-          for name in ("unit", "lint", "debug", "release"):
-              path = Path(f"/tmp/appharbor-{name}.log")
-              if not path.exists():
-                  continue
-              lines = path.read_text(errors="replace").splitlines()
-              interesting = [
-                  line for line in lines
-                  if re.search(r"(^e: |error:|FAILURE:|What went wrong|Lint found|Execution failed|\.kt:[0-9]+|\.xml:[0-9]+)", line)
-              ]
-              if interesting:
-                  message = "\n".join(interesting[:40])[:6000]
-                  message = message.replace("%", "%25").replace("\n", "%0A").replace("\r", "%0D")
-                  print(f"::error title={name} validation::{message}")
-          PY
-
-      - name: Report APK sizes
-        if: success()
-        run: |
-          {
-            echo "### APK sizes"
-            stat --printf='- Debug: %s bytes\n' app/build/outputs/apk/debug/app-debug.apk
-            stat --printf='- Release (unsigned validation build): %s bytes\n' app/build/outputs/apk/release/app-release-unsigned.apk
-          } >> "$GITHUB_STEP_SUMMARY"
-          echo "::notice title=APK sizes::Debug $(stat --printf='%s' app/build/outputs/apk/debug/app-debug.apk) bytes; release unsigned $(stat --printf='%s' app/build/outputs/apk/release/app-release-unsigned.apk) bytes"
-
-      - name: Upload test and lint reports on failure
-        if: failure()
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: appharbor-validation-reports
-          path: |
-            app/build/reports/tests/
-            app/build/test-results/
-            app/build/reports/lint-results-debug.html
-            app/build/reports/lint-results-debug.xml
-            app/build/reports/lint-results-debug.txt
-          if-no-files-found: ignore
-          retention-days: 14
-
+      # Signing is prepared before the single Gradle invocation so the
+      # release variant built there is already the signed, publishable
+      # one. Without secrets the same invocation still validates the
+      # unsigned release variant and no release is published.
       - name: Prepare release signing
         id: signing
         env:
@@ -125,7 +69,7 @@ jobs:
           set -euo pipefail
           if [[ -z "$KEYSTORE_BASE64" || -z "$KEYSTORE_PASSWORD" || -z "$KEY_ALIAS" || -z "$KEY_PASSWORD" ]]; then
             echo "available=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::Release signing secrets are missing. A debug APK will be uploaded as a workflow artifact; no GitHub Release will be published."
+            echo "::warning::Release signing secrets are missing. An unsigned APK will be uploaded as a workflow artifact; no GitHub Release will be published."
             exit 0
           fi
 
@@ -135,18 +79,63 @@ jobs:
           echo "available=true" >> "$GITHUB_OUTPUT"
           echo "store_file=${keystore_path}" >> "$GITHUB_OUTPUT"
 
-      - name: Build signed release APK
-        if: steps.signing.outputs.available == 'true'
+      # One Gradle invocation for tests, lint, and both APK variants.
+      # Separate invocations paid daemon startup, configuration, and
+      # dependency resolution again for every task group.
+      - name: Test, lint, and build APKs
         env:
           ORG_GRADLE_PROJECT_APPHARBOR_STORE_FILE: ${{ steps.signing.outputs.store_file }}
           ORG_GRADLE_PROJECT_APPHARBOR_STORE_PASSWORD: ${{ secrets.APPHARBOR_KEYSTORE_PASSWORD }}
           ORG_GRADLE_PROJECT_APPHARBOR_KEY_ALIAS: ${{ secrets.APPHARBOR_KEY_ALIAS }}
           ORG_GRADLE_PROJECT_APPHARBOR_KEY_PASSWORD: ${{ secrets.APPHARBOR_KEY_PASSWORD }}
-        run: bash ./gradlew --no-daemon --stacktrace assembleRelease
+        run: |
+          bash ./gradlew --stacktrace \
+            testDebugUnitTest lintDebug assembleDebug assembleRelease \
+            2>&1 | tee /tmp/appharbor-build.log
+          test ${PIPESTATUS[0]} -eq 0
 
-      - name: Build debug APK when release signing is not configured
-        if: steps.signing.outputs.available != 'true'
-        run: bash ./gradlew --no-daemon --stacktrace assembleDebug
+      - name: Annotate validation failures
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          path = Path("/tmp/appharbor-build.log")
+          if path.exists():
+              lines = path.read_text(errors="replace").splitlines()
+              interesting = [
+                  line for line in lines
+                  if re.search(r"(^e: |error:|FAILURE:|What went wrong|Lint found|Execution failed|\.kt:[0-9]+|\.xml:[0-9]+)", line)
+              ]
+              if interesting:
+                  message = "\n".join(interesting[:40])[:6000]
+                  message = message.replace("%", "%25").replace("\n", "%0A").replace("\r", "%0D")
+                  print(f"::error title=build validation::{message}")
+          PY
+
+      - name: Report APK sizes
+        if: success()
+        run: |
+          {
+            echo "### APK sizes"
+            stat --printf='- Debug: %s bytes\n' app/build/outputs/apk/debug/app-debug.apk
+            stat --printf='- Release: %s bytes\n' app/build/outputs/apk/release/app-release.apk 2>/dev/null || \
+              stat --printf='- Release (unsigned): %s bytes\n' app/build/outputs/apk/release/app-release-unsigned.apk
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload test and lint reports on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: appharbor-validation-reports
+          path: |
+            app/build/reports/tests/
+            app/build/test-results/
+            app/build/reports/lint-results-debug.html
+            app/build/reports/lint-results-debug.xml
+            app/build/reports/lint-results-debug.txt
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Prepare versioned APK
         id: versioned_apk
@@ -162,39 +151,59 @@ jobs:
             apk_source="app/build/outputs/apk/debug/app-debug.apk"
             apk_name="AppHarbor-debug-${release_tag}.apk"
           fi
-          apk_path="${RUNNER_TEMP}/${apk_name}"
-          cp "${apk_source}" "${apk_path}"
+          mkdir -p "${RUNNER_TEMP}/appharbor-artifact"
+          cp "${apk_source}" "${RUNNER_TEMP}/appharbor-artifact/${apk_name}"
+          (
+            cd "${RUNNER_TEMP}/appharbor-artifact"
+            sha256sum "${apk_name}" > "${apk_name}.sha256"
+          )
           echo "tag=${release_tag}" >> "${GITHUB_OUTPUT}"
-          echo "path=${apk_path}" >> "${GITHUB_OUTPUT}"
+          echo "name=${apk_name}" >> "${GITHUB_OUTPUT}"
 
       - name: Upload versioned APK artifact
-        uses: actions/upload-artifact@v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: appharbor-debug-apk
-          path: ${{ steps.versioned_apk.outputs.path }}
+          name: appharbor-apk
+          path: ${{ runner.temp }}/appharbor-artifact/
           if-no-files-found: error
           retention-days: 14
 
+  publish:
+    name: Publish GitHub release
+    needs: build
+    if: >-
+      needs.build.outputs.signing_available == 'true' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download versioned APK artifact
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: appharbor-apk
+          path: artifact
+
       - name: Publish GitHub release
-        if: steps.signing.outputs.available == 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ steps.versioned_apk.outputs.tag }}
-          APK_PATH: ${{ steps.versioned_apk.outputs.path }}
+          RELEASE_TAG: ${{ needs.build.outputs.release_tag }}
+          APK_NAME: ${{ needs.build.outputs.apk_name }}
         run: |
           set -euo pipefail
           if gh release view "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
-            gh release upload "${RELEASE_TAG}" "${APK_PATH}" \
+            gh release upload "${RELEASE_TAG}" \
+              "artifact/${APK_NAME}" "artifact/${APK_NAME}.sha256" \
               --repo "${GITHUB_REPOSITORY}" \
               --clobber
           else
-            gh release create "${RELEASE_TAG}" "${APK_PATH}" \
+            gh release create "${RELEASE_TAG}" \
+              "artifact/${APK_NAME}" "artifact/${APK_NAME}.sha256" \
               --repo "${GITHUB_REPOSITORY}" \
               --title "${RELEASE_TAG}" \
               --target "${GITHUB_SHA}" \
               --generate-notes
           fi
-
-      - name: Explain why the release was skipped
-        if: steps.signing.outputs.available != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-        run: echo "::notice::Add the four APPHARBOR signing secrets described in README.md to enable signed, updatable GitHub Releases."
