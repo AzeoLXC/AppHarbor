@@ -19,7 +19,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonGroup
@@ -39,6 +39,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -73,9 +75,10 @@ data class AppsActions(
     val onClearSelection: () -> Unit,
     val onSaveSelection: () -> Unit,
     val onExportSelection: () -> Unit,
+    val onCancelExport: () -> Unit,
     val onBatchActions: () -> Unit,
-    val loadIcon: suspend (String, String?) -> Bitmap?,
-    val cachedIcon: (String, String?) -> Bitmap?
+    val loadIcon: suspend (String, String?, Int) -> Bitmap?,
+    val cachedIcon: (String, String?, Int) -> Bitmap?
 )
 
 @Composable
@@ -98,7 +101,11 @@ fun AppsScreen(
             state.settings.includeDisabled
         )
     )
-    val gridState = rememberLazyGridState()
+    // Saveable so scroll position survives tab switches, returning from
+    // package details, and process recreation.
+    val gridState = rememberSaveable(saver = LazyGridState.Saver) {
+        LazyGridState()
+    }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val columns = when {
@@ -407,6 +414,15 @@ private fun SelectionBar(
                     Icon(AppIcons.Close, contentDescription = "Clear selection")
                 }
             }
+            state.exportProgress?.let { progress ->
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                TextButton(onClick = actions.onCancelExport) {
+                    Text("Cancel export ${(progress * 100).toInt()}%")
+                }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = actions.onSaveSelection,
@@ -453,8 +469,8 @@ private fun AppRow(
     selected: Boolean,
     selectionMode: Boolean,
     showUpdatedDate: Boolean,
-    loadIcon: suspend (String, String?) -> Bitmap?,
-    cachedIcon: (String, String?) -> Bitmap?,
+    loadIcon: suspend (String, String?, Int) -> Bitmap?,
+    cachedIcon: (String, String?, Int) -> Bitmap?,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
@@ -528,10 +544,12 @@ private fun AppRow(
                             contentColor = MaterialTheme.colorScheme.onErrorContainer
                         )
                     }
+                    val dateFormat = remember {
+                        DateFormat.getDateInstance(DateFormat.MEDIUM)
+                    }
                     Text(
                         text = if (showUpdatedDate && app.lastUpdateTime > 0) {
-                            DateFormat.getDateInstance(DateFormat.MEDIUM)
-                                .format(Date(app.lastUpdateTime))
+                            dateFormat.format(Date(app.lastUpdateTime))
                         } else {
                             "v${app.versionName}"
                         },
