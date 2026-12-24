@@ -6,6 +6,9 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Build
+import android.os.StatFs
+import android.provider.DocumentsContract
+import android.provider.OpenableColumns
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileInputStream
@@ -14,6 +17,8 @@ import java.util.UUID
 import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 data class ExportResult(
     val exportedPackages: Int,
@@ -96,27 +101,94 @@ object ExportPlanner {
 class ArchiveManager(context: Context) {
     private val appContext = context.applicationContext
 
-    fun copyImport(uri: Uri): File {
+    // Import copies live in the cache until their details screen closes.
+    // A process death in between would leak them, so stale copies are
+    // swept on the next launch.
+    fun cleanupStaleImports(maxAgeMs: Long = STALE_IMPORT_MAX_AGE_MS) {
+        val cutoff = System.currentTimeMillis() - maxAgeMs
+        appContext.cacheDir.listFiles { file ->
+            file.name.startsWith("inspect-") && file.name.endsWith(".apk")
+        }?.forEach { file ->
+            if (file.lastModified() < cutoff) file.delete()
+        }
+    }
+
+    suspend fun copyImport(
+        uri: Uri,
+        onProgress: (Float?) -> Unit = {}
+    ): File {
         val target = File(appContext.cacheDir, "inspect-${UUID.randomUUID()}.apk")
         try {
+            val expectedBytes = querySize(uri)
+            if (expectedBytes != null && expectedBytes > 0) {
+                val available = StatFs(appContext.cacheDir.absolutePath)
+                    .availableBytes
+                if (expectedBytes > available) {
+                    error("Not enough free storage to inspect this APK.")
+                }
+            }
             val input = appContext.contentResolver.openInputStream(uri)
                 ?: error("The file could not be opened.")
             input.use { stream ->
                 FileOutputStream(target).use { output ->
-                    stream.copyTo(output, COPY_BUFFER_BYTES)
+                    copyWithProgress(stream, output, expectedBytes, onProgress)
                 }
             }
             return target
         } catch (error: Exception) {
             target.delete()
             throw error
+        } finally {
+            onProgress(null)
         }
+    }
+
+    private fun querySize(uri: Uri): Long? = runCatching {
+        appContext.contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.SIZE),
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            if (cursor.moveToFirst() && !cursor.isNull(0)) {
+                cursor.getLong(0)
+            } else {
+                null
+            }
+        }
+    }.getOrNull()
+
+    private suspend fun copyWithProgress(
+        input: java.io.InputStream,
+        output: java.io.OutputStream,
+        totalBytes: Long?,
+        onProgress: (Float?) -> Unit,
+        alreadyCopied: Long = 0L
+    ): Long {
+        val buffer = ByteArray(COPY_BUFFER_BYTES)
+        var copied = alreadyCopied
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val read = input.read(buffer)
+            if (read < 0) break
+            output.write(buffer, 0, read)
+            copied += read
+            if (totalBytes != null && totalBytes > 0) {
+                onProgress((copied.toFloat() / totalBytes).coerceIn(0f, 1f))
+            }
+        }
+        return copied
     }
 
     // Streams the ZIP straight to the document the user picked. APK files
     // are already compressed, so entries are stored without recompression
     // and no intermediate archive is written to the cache.
-    fun export(apps: List<AppSummary>, destination: Uri): ExportResult {
+    suspend fun export(
+        apps: List<AppSummary>,
+        destination: Uri,
+        onProgress: (Float?) -> Unit = {}
+    ): ExportResult {
         val plan = ExportPlanner.plan(apps) { path ->
             File(path).let { it.isFile && it.canRead() }
         }
@@ -128,31 +200,61 @@ class ArchiveManager(context: Context) {
         val skipped = plan.skippedPackages.toMutableList()
         var exportedPackages = 0
         var fileCount = 0
-        ZipOutputStream(BufferedOutputStream(output, COPY_BUFFER_BYTES)).use { zip ->
-            zip.setLevel(Deflater.NO_COMPRESSION)
-            plan.entries.groupBy { it.packageName }.forEach { (packageName, entries) ->
-                // Files can change between planning and copying; recheck the
-                // whole set so a package is never archived incomplete.
-                val stillComplete = entries.all { entry ->
-                    File(entry.sourcePath).let { it.isFile && it.canRead() }
-                }
-                if (!stillComplete) {
-                    skipped += packageName
-                    return@forEach
-                }
-                entries.forEach { entry ->
-                    zip.putNextEntry(ZipEntry(entry.entryName))
-                    FileInputStream(File(entry.sourcePath)).use { input ->
-                        input.copyTo(zip, COPY_BUFFER_BYTES)
-                    }
-                    zip.closeEntry()
-                    fileCount++
-                }
-                exportedPackages++
-            }
+        val totalBytes = plan.entries.sumOf { entry ->
+            runCatching { File(entry.sourcePath).length() }.getOrDefault(0L)
         }
-        if (exportedPackages == 0) {
-            error("No complete APK set was readable for export.")
+        var copiedBytes = 0L
+        try {
+            ZipOutputStream(
+                BufferedOutputStream(output, COPY_BUFFER_BYTES)
+            ).use { zip ->
+                zip.setLevel(Deflater.NO_COMPRESSION)
+                plan.entries.groupBy { it.packageName }
+                    .forEach { (packageName, entries) ->
+                        // Files can change between planning and copying;
+                        // recheck the whole set so a package is never
+                        // archived incomplete.
+                        val stillComplete = entries.all { entry ->
+                            File(entry.sourcePath).let {
+                                it.isFile && it.canRead()
+                            }
+                        }
+                        if (!stillComplete) {
+                            skipped += packageName
+                            return@forEach
+                        }
+                        entries.forEach { entry ->
+                            zip.putNextEntry(ZipEntry(entry.entryName))
+                            FileInputStream(File(entry.sourcePath)).use { input ->
+                                copiedBytes = copyWithProgress(
+                                    input,
+                                    zip,
+                                    totalBytes,
+                                    onProgress,
+                                    alreadyCopied = copiedBytes
+                                )
+                            }
+                            zip.closeEntry()
+                            fileCount++
+                        }
+                        exportedPackages++
+                    }
+            }
+            if (exportedPackages == 0) {
+                error("No complete APK set was readable for export.")
+            }
+        } catch (error: Exception) {
+            // Never leave a partial archive behind to be mistaken for a
+            // complete backup, including after a user cancellation.
+            runCatching {
+                DocumentsContract.deleteDocument(
+                    appContext.contentResolver,
+                    destination
+                )
+            }
+            throw error
+        } finally {
+            onProgress(null)
         }
         return ExportResult(
             exportedPackages = exportedPackages,
@@ -197,5 +299,6 @@ class ArchiveManager(context: Context) {
 
     private companion object {
         const val COPY_BUFFER_BYTES = 256 * 1024
+        const val STALE_IMPORT_MAX_AGE_MS = 24L * 60 * 60 * 1000
     }
 }
