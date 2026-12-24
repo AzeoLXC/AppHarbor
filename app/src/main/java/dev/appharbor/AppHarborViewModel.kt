@@ -54,7 +54,6 @@ sealed interface AppEffect {
     data class Message(val message: String) : AppEffect
     data class OpenApp(val packageName: String) : AppEffect
     data class OpenAppSettings(val packageName: String) : AppEffect
-    data object OpenUsageAccess : AppEffect
     data object PickApk : AppEffect
     data object CreateExport : AppEffect
 }
@@ -81,6 +80,8 @@ data class AppUiState(
     val detailsState: DetailsState = DetailsState(),
     val busyOperations: Set<BusyOperation> = emptySet(),
     val dialog: AppDialog? = null,
+    val importProgress: Float? = null,
+    val exportProgress: Float? = null,
     // Derived once per inventory/query/filter/settings change by the
     // ViewModel, never recomputed during composition.
     val shownApps: List<AppSummary> = emptyList(),
@@ -130,8 +131,13 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
     private var pendingExportApps: List<AppSummary>? = null
     private var lastInstallFeedbackId = 0L
     private var refreshOnNextResume = false
+    private var importJob: Job? = null
+    private var exportJob: Job? = null
 
     init {
+        viewModelScope.launch(Dispatchers.IO) {
+            archiveManager.cleanupStaleImports()
+        }
         refreshInventory()
     }
 
@@ -178,6 +184,25 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun setFilter(filter: UiFilter) {
         updateState { it.copy(filter = filter) }
+    }
+
+    // Inventory tiles in Tools must never land on an empty list: opening a
+    // filter also re-enables the Settings switches that would hide it.
+    fun openAppsFilter(filter: UiFilter) {
+        updateState { state ->
+            state.copy(
+                filter = filter,
+                tab = AppTab.APPS,
+                route = AppRoute.Main,
+                settings = state.settings.copy(
+                    includeSystem = state.settings.includeSystem ||
+                        filter == UiFilter.SYSTEM || filter == UiFilter.ALL,
+                    includeDisabled = state.settings.includeDisabled ||
+                        filter == UiFilter.DISABLED || filter == UiFilter.ALL
+                )
+            )
+        }
+        preferences.saveSettings(_state.value.settings)
     }
 
     fun resetFilters() {
@@ -326,20 +351,34 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
         endOperation(BusyOperation.IMPORT)
     }
 
+    fun cancelImport() {
+        importJob?.cancel()
+    }
+
     fun importApk(uri: Uri) {
-        viewModelScope.launch {
-            val result = runCatchingCancellable {
-                withContext(Dispatchers.IO) {
-                    val file = archiveManager.copyImport(uri)
-                    val details = repository.inspectArchive(file)
-                    if (details == null) {
-                        file.delete()
-                        error("This file is not a readable Android APK.")
+        importJob = viewModelScope.launch {
+            val result = try {
+                runCatchingCancellable {
+                    withContext(Dispatchers.IO) {
+                        val file = archiveManager.copyImport(uri) { progress ->
+                            updateProgress(import = progress)
+                        }
+                        val details = repository.inspectArchive(file)
+                        if (details == null) {
+                            file.delete()
+                            error("This file is not a readable Android APK.")
+                        }
+                        file to details
                     }
-                    file to details
                 }
+            } catch (error: CancellationException) {
+                endOperation(BusyOperation.IMPORT)
+                updateState { it.copy(importProgress = null) }
+                message("Import cancelled.")
+                return@launch
             }
             endOperation(BusyOperation.IMPORT)
+            updateState { it.copy(importProgress = null) }
             result.fold(
                 onSuccess = { (file, details) ->
                     val previous = _state.value.route
@@ -374,6 +413,10 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch { _effects.send(AppEffect.CreateExport) }
     }
 
+    fun cancelExport() {
+        exportJob?.cancel()
+    }
+
     fun exportCancelled() {
         pendingExportApps = null
         endOperation(BusyOperation.EXPORT)
@@ -387,11 +430,23 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
             message("The export selection is no longer available.")
             return
         }
-        viewModelScope.launch {
-            val result = runCatchingCancellable {
-                withContext(Dispatchers.IO) { archiveManager.export(selected, uri) }
+        exportJob = viewModelScope.launch {
+            val result = try {
+                runCatchingCancellable {
+                    withContext(Dispatchers.IO) {
+                        archiveManager.export(selected, uri) { progress ->
+                            updateProgress(export = progress)
+                        }
+                    }
+                }
+            } catch (error: CancellationException) {
+                endOperation(BusyOperation.EXPORT)
+                updateState { it.copy(exportProgress = null) }
+                message("Export cancelled. The partial archive was removed.")
+                return@launch
             }
             endOperation(BusyOperation.EXPORT)
+            updateState { it.copy(exportProgress = null) }
             result.fold(
                 onSuccess = { export ->
                     if (export.skippedPackages.isEmpty()) {
@@ -413,9 +468,7 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
                 },
                 onFailure = { error ->
                     message(
-                        (error.message ?: "Could not save the APK archive.") +
-                            " A partial archive may remain at the destination;" +
-                            " delete it before retrying."
+                        error.message ?: "Could not save the APK archive."
                     )
                 }
             )
@@ -588,10 +641,6 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch { _effects.send(AppEffect.OpenAppSettings(packageName)) }
     }
 
-    fun openUsageAccess() {
-        viewModelScope.launch { _effects.send(AppEffect.OpenUsageAccess) }
-    }
-
     fun onInstallFeedback(
         success: Boolean,
         message: String,
@@ -629,12 +678,40 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch { _messages.send(message) }
     }
 
-    fun cachedIcon(packageName: String, archivePath: String? = null): Bitmap? =
-        repository.cachedIcon(packageName, archivePath)
+    fun cachedIcon(
+        packageName: String,
+        archivePath: String? = null,
+        targetPx: Int = 144
+    ): Bitmap? = repository.cachedIcon(packageName, archivePath, targetPx)
 
-    suspend fun loadIcon(packageName: String, archivePath: String? = null): Bitmap? =
-        repository.cachedIcon(packageName, archivePath)
-            ?: withContext(iconDispatcher) { repository.icon(packageName, archivePath) }
+    suspend fun loadIcon(
+        packageName: String,
+        archivePath: String? = null,
+        targetPx: Int = 144
+    ): Bitmap? =
+        repository.cachedIcon(packageName, archivePath, targetPx)
+            ?: withContext(iconDispatcher) {
+                repository.icon(packageName, archivePath, targetPx)
+            }
+
+    // Progress callbacks arrive per copied chunk; only whole-percent
+    // changes are worth a state update and recomposition.
+    private fun updateProgress(
+        import: Float? = _state.value.importProgress,
+        export: Float? = _state.value.exportProgress
+    ) {
+        val current = _state.value
+        fun changed(old: Float?, new: Float?): Boolean =
+            (old == null) != (new == null) ||
+                (old != null && new != null &&
+                    (old * 100).toInt() != (new * 100).toInt())
+        if (!changed(current.importProgress, import) &&
+            !changed(current.exportProgress, export)
+        ) {
+            return
+        }
+        updateState { it.copy(importProgress = import, exportProgress = export) }
+    }
 
     private fun loadDetails(route: AppRoute) {
         detailsJob?.cancel()
@@ -705,8 +782,8 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
             includeSystem = settings.includeSystem,
             includeDisabled = settings.includeDisabled,
             sort = if (settings.sortByRecent) UiSort.RECENT else UiSort.NAME,
-            label = { it.label },
-            packageName = { it.packageName },
+            labelKey = { it.labelKey },
+            packageKey = { it.packageKey },
             system = { it.system },
             enabled = { it.enabled },
             lastUpdateTime = { it.lastUpdateTime }
