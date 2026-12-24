@@ -37,8 +37,9 @@ class UiStateLogicTest {
         includeSystem = includeSystem,
         includeDisabled = includeDisabled,
         sort = sort,
-        label = { it.label },
-        packageName = { it.packageName },
+        // Keys are pre-normalized by the inventory load in production.
+        labelKey = { it.label.lowercase() },
+        packageKey = { it.packageName.lowercase() },
         system = { it.system },
         enabled = { it.enabled },
         lastUpdateTime = { it.lastUpdateTime }
@@ -467,6 +468,32 @@ class UiStateLogicTest {
         assertEquals(
             UiCounts(shown = 0, shownSystem = 0, shownUser = 0, total = 0),
             UiStateLogic.counts(total = -1, shownSystem = -2, shownCount = -3)
+        )
+    }
+
+    // Archive versus installed version relation.
+
+    @Test
+    fun versionRelationNewInstallWhenNotInstalled() {
+        assertEquals(
+            VersionRelation.NEW_INSTALL,
+            UiStateLogic.versionRelation(10L, null)
+        )
+    }
+
+    @Test
+    fun versionRelationUpgradeSameAndDowngrade() {
+        assertEquals(
+            VersionRelation.UPGRADE,
+            UiStateLogic.versionRelation(11L, 10L)
+        )
+        assertEquals(
+            VersionRelation.SAME_VERSION,
+            UiStateLogic.versionRelation(10L, 10L)
+        )
+        assertEquals(
+            VersionRelation.DOWNGRADE,
+            UiStateLogic.versionRelation(9L, 10L)
         )
     }
 }
