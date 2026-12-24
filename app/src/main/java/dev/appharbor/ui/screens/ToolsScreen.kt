@@ -19,6 +19,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -40,7 +41,8 @@ data class ToolsActions(
     val onInspectApk: () -> Unit,
     val onExportSelection: () -> Unit,
     val onRefresh: () -> Unit,
-    val onUsageAccess: () -> Unit,
+    val onCancelImport: () -> Unit,
+    val onCancelExport: () -> Unit,
     val onOpenAppsFilter: (UiFilter) -> Unit
 )
 
@@ -85,12 +87,21 @@ fun ToolsScreen(
                 )
                 Text(
                     text = if (BusyOperation.IMPORT in state.busyOperations) {
-                        "Reading the selected APK…"
+                        state.importProgress?.let { progress ->
+                            "Reading the selected APK… ${(progress * 100).toInt()}%"
+                        } ?: "Reading the selected APK…"
                     } else {
                         "Choose an APK file to review its package details before installing."
                     },
                     style = MaterialTheme.typography.bodyMedium
                 )
+                state.importProgress?.let { progress ->
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(
                     onClick = actions.onInspectApk,
                     enabled = BusyOperation.IMPORT !in state.busyOperations
@@ -112,6 +123,12 @@ fun ToolsScreen(
                         Text("Choose APK")
                     }
                 }
+                if (state.importProgress != null) {
+                    Button(onClick = actions.onCancelImport) {
+                        Text("Cancel")
+                    }
+                }
+                }
             }
         }
 
@@ -120,7 +137,9 @@ fun ToolsScreen(
             title = "Export installed apps",
             subtitle = when {
                 BusyOperation.EXPORT in state.busyOperations ->
-                    "Preparing the APK archive…"
+                    state.exportProgress?.let { progress ->
+                        "Saving the APK archive… ${(progress * 100).toInt()}%"
+                    } ?: "Preparing the APK archive…"
                 state.selectedPackages.isEmpty() ->
                     "Select apps in Apps first, then export their APK files."
                 else ->
@@ -131,6 +150,15 @@ fun ToolsScreen(
             busy = BusyOperation.EXPORT in state.busyOperations,
             onClick = actions.onExportSelection
         )
+        state.exportProgress?.let { progress ->
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier.fillMaxWidth()
+            )
+            Button(onClick = actions.onCancelExport) {
+                Text("Cancel export")
+            }
+        }
         ToolRow(
             icon = AppIcons.Refresh,
             title = "Refresh app inventory",
@@ -143,15 +171,6 @@ fun ToolsScreen(
             busy = state.refreshing,
             onClick = actions.onRefresh
         )
-        ToolRow(
-            icon = AppIcons.Info,
-            title = "Usage access",
-            subtitle = "Open Android settings to grant usage access.",
-            enabled = true,
-            busy = false,
-            onClick = actions.onUsageAccess
-        )
-
         Spacer(Modifier.height(2.dp))
         Text(
             text = "App inventory",
