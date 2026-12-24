@@ -9,6 +9,8 @@ enum class UiFilter { ALL, USER, SYSTEM, DISABLED }
 
 enum class UiSort { NAME, RECENT }
 
+enum class VersionRelation { NEW_INSTALL, UPGRADE, SAME_VERSION, DOWNGRADE }
+
 enum class UiEmptyReason {
     NONE,
     LOADING,
@@ -32,12 +34,6 @@ data class UiCounts(
 
 object UiStateLogic {
 
-    private data class Decorated<T>(
-        val item: T,
-        val labelKey: String,
-        val packageKey: String
-    )
-
     fun <T> filterAndSort(
         items: List<T>,
         query: String,
@@ -45,24 +41,16 @@ object UiStateLogic {
         includeSystem: Boolean,
         includeDisabled: Boolean,
         sort: UiSort,
-        label: (T) -> String,
-        packageName: (T) -> String,
+        labelKey: (T) -> String,
+        packageKey: (T) -> String,
         system: (T) -> Boolean,
         enabled: (T) -> Boolean,
         lastUpdateTime: (T) -> Long
     ): List<T> {
         val needle = query.trim().lowercase(Locale.ROOT)
-        // Normalize each label/package once, then reuse the keys for both
-        // searching and sorting instead of lowercasing per comparison.
-        val decorated = items.map { item ->
-            Decorated(
-                item = item,
-                labelKey = label(item).lowercase(Locale.ROOT),
-                packageKey = packageName(item).lowercase(Locale.ROOT)
-            )
-        }
-        val filtered = decorated.filter { entry ->
-            val item = entry.item
+        // Keys arrive pre-normalized from the inventory load, so filtering
+        // and sorting allocate no lowercase copies per keystroke.
+        val filtered = items.filter { item ->
             (includeSystem || !system(item)) &&
                 // Keep the existing rule: the Disabled filter stays usable
                 // even when disabled apps are hidden in Settings.
@@ -74,21 +62,30 @@ object UiStateLogic {
                     UiFilter.DISABLED -> !enabled(item)
                 } &&
                 (needle.isEmpty() ||
-                    entry.labelKey.contains(needle) ||
-                    entry.packageKey.contains(needle))
+                    labelKey(item).contains(needle) ||
+                    packageKey(item).contains(needle))
         }
         val sorted = when (sort) {
             UiSort.NAME -> filtered.sortedWith(
-                compareBy<Decorated<T>> { it.labelKey }
-                    .thenBy { it.packageKey }
+                compareBy<T> { labelKey(it) }.thenBy { packageKey(it) }
             )
             UiSort.RECENT -> filtered.sortedWith(
-                compareByDescending<Decorated<T>> { lastUpdateTime(it.item) }
-                    .thenBy { it.labelKey }
-                    .thenBy { it.packageKey }
+                compareByDescending<T> { lastUpdateTime(it) }
+                    .thenBy { labelKey(it) }
+                    .thenBy { packageKey(it) }
             )
         }
-        return sorted.map { it.item }
+        return sorted
+    }
+
+    fun versionRelation(
+        archiveVersionCode: Long,
+        installedVersionCode: Long?
+    ): VersionRelation = when {
+        installedVersionCode == null -> VersionRelation.NEW_INSTALL
+        archiveVersionCode > installedVersionCode -> VersionRelation.UPGRADE
+        archiveVersionCode < installedVersionCode -> VersionRelation.DOWNGRADE
+        else -> VersionRelation.SAME_VERSION
     }
 
     fun toggleSelection(selected: Set<String>, packageName: String): Set<String> {
