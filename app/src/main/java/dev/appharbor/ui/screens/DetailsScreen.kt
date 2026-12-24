@@ -15,9 +15,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -51,6 +52,8 @@ import dev.appharbor.DetailsState
 import dev.appharbor.PackageDetails
 import dev.appharbor.PermissionRecord
 import dev.appharbor.RootAction
+import dev.appharbor.UiStateLogic
+import dev.appharbor.VersionRelation
 import dev.appharbor.ui.components.AppIcon
 import dev.appharbor.ui.components.AppIcons
 import dev.appharbor.ui.components.EmptyState
@@ -68,8 +71,8 @@ data class DetailsActions(
     val onRootAction: (RootAction, String) -> Unit,
     val onInstall: () -> Unit,
     val onCopy: (String, String) -> Unit,
-    val loadIcon: suspend (String, String?) -> Bitmap?,
-    val cachedIcon: (String, String?) -> Bitmap?
+    val loadIcon: suspend (String, String?, Int) -> Bitmap?,
+    val cachedIcon: (String, String?, Int) -> Bitmap?
 )
 
 @Composable
@@ -132,6 +135,18 @@ private fun DetailsContent(
     actions: DetailsActions,
     modifier: Modifier = Modifier
 ) {
+    // Keyed by package so a different package starts at the top, while
+    // returning to this one restores where the user left off.
+    val columnScroll = rememberSaveable(
+        details.summary.packageName,
+        details.archivePath,
+        saver = ScrollState.Saver
+    ) { ScrollState(0) }
+    val listState = rememberSaveable(
+        details.summary.packageName,
+        details.archivePath,
+        saver = LazyListState.Saver
+    ) { LazyListState() }
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         if (maxWidth >= 900.dp) {
             Row(
@@ -144,7 +159,7 @@ private fun DetailsContent(
                     modifier = Modifier
                         .weight(0.42f)
                         .fillMaxHeight()
-                        .verticalScroll(rememberScrollState()),
+                        .verticalScroll(columnScroll),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     DetailsHero(details, actions)
@@ -156,6 +171,7 @@ private fun DetailsContent(
                     }
                 }
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier
                         .weight(0.58f)
                         .fillMaxHeight(),
@@ -188,6 +204,7 @@ private fun DetailsContent(
             }
         } else {
             LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
                     start = 16.dp,
@@ -379,8 +396,89 @@ private fun PackageInfoCard(
             InfoRow("Last updated", formatDateTime(app.lastUpdateTime))
         }
         InfoRow("Split APKs", app.splitApks.size.toString())
+        if (details.apkSizeBytes > 0) {
+            InfoRow(
+                if (details.isArchive) "Archive size" else "APK size",
+                formatBytes(details.apkSizeBytes)
+            )
+        }
+        if (details.targetSdk > 0) {
+            InfoRow("Target SDK", details.targetSdk.toString())
+        }
+        if (details.minSdk > 0) {
+            InfoRow("Minimum SDK", details.minSdk.toString())
+        }
         InfoRow("Permissions", details.permissions.size.toString())
         InfoRow("Components", details.components.size.toString())
+        if (details.isArchive) {
+            val relation = UiStateLogic.versionRelation(
+                archiveVersionCode = app.versionCode,
+                installedVersionCode = details.installedVersionCode
+            )
+            val installedLabel = details.installedVersionName?.let { name ->
+                "$name (${details.installedVersionCode})"
+            }
+            InfoRow(
+                "Installed version",
+                installedLabel ?: "Not installed"
+            )
+            if (relation == VersionRelation.DOWNGRADE) {
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "This archive is older than the installed " +
+                            "version. Android will refuse it as a downgrade " +
+                            "unless the installed app is removed first.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            } else if (relation == VersionRelation.SAME_VERSION) {
+                InfoRow("Install result", "Same version as installed")
+            } else if (relation == VersionRelation.UPGRADE) {
+                InfoRow("Install result", "Upgrade over installed version")
+            }
+        }
+        details.signerSha256?.let { signer ->
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Signer SHA-256",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { actions.onCopy("Signer SHA-256", signer) }
+                        .semantics {
+                            contentDescription =
+                                "Signer SHA-256 $signer. Tap to copy."
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = signer,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            AppIcons.Copy,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
 
         val apkPath = details.archivePath ?: app.sourceApk
         if (apkPath != null) {
@@ -701,6 +799,15 @@ private fun EmptyLine(text: String) {
             modifier = Modifier.padding(16.dp)
         )
     }
+}
+
+private fun formatBytes(bytes: Long): String = when {
+    bytes >= 1024L * 1024 * 1024 ->
+        "%.2f GB".format(bytes / (1024.0 * 1024 * 1024))
+    bytes >= 1024L * 1024 ->
+        "%.1f MB".format(bytes / (1024.0 * 1024))
+    bytes >= 1024L -> "%.1f KB".format(bytes / 1024.0)
+    else -> "$bytes B"
 }
 
 private fun formatDateTime(timestamp: Long): String =
