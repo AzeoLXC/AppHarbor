@@ -2,7 +2,7 @@
 
 AppHarbor is a native Android app inventory and package utility built with Kotlin and Jetpack Compose Material 3 Expressive. It provides a searchable view of installed packages, detailed package inspection, APK import and export tools, saved package lists, and optional root-powered package actions.
 
-Current version: **1.0.2** (`versionCode 3`)
+Current version: **1.0.3** (`versionCode 4`)
 
 ## Screenshots
 
@@ -21,13 +21,14 @@ Current version: **1.0.2** (`versionCode 3`)
   - version name and version code;
   - first-install and last-update dates;
   - base and split APK paths;
+  - APK size, target and minimum SDK, and signer SHA-256 fingerprint;
   - requested permissions and grant state;
   - activities, services, receivers, and providers.
 - Open an app or its Android app-info page directly from package details.
-- Inspect a single APK before installing it through Android's package installer.
+- Inspect a single APK before installing it through Android's package installer, including a warning when the archive is older than the installed version.
 - Export selected apps' complete base and split APK sets to a ZIP archive.
 - Save package selections as local lists and reapply them later.
-- Refresh the inventory and open Android Usage Access settings.
+- Refresh the inventory on demand; import and export show progress and can be cancelled.
 - Follow the system theme or force light or dark mode.
 - Use Android dynamic color on supported devices, with a built-in Material 3 fallback palette.
 - Adapt between bottom navigation on compact screens and a navigation rail on wider screens.
@@ -57,7 +58,7 @@ AppHarbor targets Android 15 (API 35) and compiles against API 37.1.
 
 Signed APK builds are published on the [GitHub Releases page](https://github.com/AzeoLXC/AppHarbor/releases).
 
-Release tags use the `vYYYYMMDD-<6-character-commit-SHA>` format. The APK asset is named `AppHarbor-vYYYYMMDD-<6-character-commit-SHA>.apk`.
+Release tags use the `vYYYYMMDD-<6-character-commit-SHA>` format. The APK asset is named `AppHarbor-vYYYYMMDD-<6-character-commit-SHA>.apk`, with a matching `.apk.sha256` checksum file next to it.
 
 ## Permissions and privacy
 
@@ -114,7 +115,7 @@ The app uses a single `ComponentActivity`, a ViewModel with `StateFlow`, and typ
 
 ## GitHub Actions and signed releases
 
-The Android workflow runs on pushes, pull requests, and manual dispatches. It validates the Gradle Wrapper, installs JDK 21 and Android SDK Platform 37.1, runs unit tests and lint, builds debug and unsigned release APKs, reports APK sizes, and uploads a versioned APK artifact.
+The Android workflow runs on pushes, pull requests, and manual dispatches. It validates the Gradle Wrapper, installs JDK 21 and Android SDK Platform 37.1, then runs unit tests, lint, and the debug and release builds in a single Gradle invocation, reports APK sizes, and uploads a versioned APK artifact with its SHA-256 checksum. Actions are pinned to commit SHAs, and only the publish job holds write permission.
 
 Pushes to `main` publish a GitHub Release when release signing is configured. To enable signed releases, generate a keystore locally and keep it outside the repository:
 
