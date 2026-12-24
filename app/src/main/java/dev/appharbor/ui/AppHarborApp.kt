@@ -74,7 +74,11 @@ fun AppHarborApp(
                 if (state.route == AppRoute.Main && state.tab == AppTab.APPS) {
                     val importing = BusyOperation.IMPORT in state.busyOperations
                     ExtendedFloatingActionButton(
-                        onClick = viewModel::requestImport,
+                        onClick = if (state.importProgress != null) {
+                            viewModel::cancelImport
+                        } else {
+                            viewModel::requestImport
+                        },
                         icon = {
                             if (importing) {
                                 CircularProgressIndicator(
@@ -86,7 +90,15 @@ fun AppHarborApp(
                             }
                         },
                         text = {
-                            Text(if (importing) "Reading APK" else "Import APK")
+                            Text(
+                                when {
+                                    state.importProgress != null ->
+                                        "Cancel import " +
+                                            "${((state.importProgress ?: 0f) * 100).toInt()}%"
+                                    importing -> "Reading APK"
+                                    else -> "Import APK"
+                                }
+                            )
                         }
                     )
                 }
@@ -237,6 +249,7 @@ private fun AppContent(
                 onClearSelection = viewModel::clearSelection,
                 onSaveSelection = { viewModel.showDialog(AppDialog.SaveList) },
                 onExportSelection = viewModel::requestExport,
+                onCancelExport = viewModel::cancelExport,
                 onBatchActions = {
                     viewModel.showDialog(AppDialog.BatchActions)
                 },
@@ -250,11 +263,9 @@ private fun AppContent(
                 onInspectApk = viewModel::requestImport,
                 onExportSelection = viewModel::requestExport,
                 onRefresh = { viewModel.refreshInventory(force = true) },
-                onUsageAccess = viewModel::openUsageAccess,
-                onOpenAppsFilter = { filter ->
-                    viewModel.setFilter(filter)
-                    viewModel.selectTab(AppTab.APPS)
-                }
+                onCancelImport = viewModel::cancelImport,
+                onCancelExport = viewModel::cancelExport,
+                onOpenAppsFilter = viewModel::openAppsFilter
             )
         )
         AppTab.LISTS -> ListsScreen(
