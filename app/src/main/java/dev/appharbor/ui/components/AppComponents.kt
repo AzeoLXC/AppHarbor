@@ -63,7 +63,6 @@ fun AppIcon(
         targetPx
     ) {
         value = initialIcon
-        // A cached icon needs no coroutine work at all while scrolling.
         if (initialIcon == null) {
             value = loadIcon(packageName, archivePath, targetPx)
         }
