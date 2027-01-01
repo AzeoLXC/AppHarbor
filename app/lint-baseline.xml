@@ -1,10 +1,4 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!--
-  QUERY_ALL_PACKAGES is intentional: broad installed-package inventory is
-  AppHarbor's core feature, so a <queries> declaration cannot replace it.
-  Baselining the lint error does not change or fix the permission; it only
-  records the deliberate choice so the gate catches new regressions.
--->
 <issues format="6" by="lint 9.5.0" type="baseline" client="gradle" dependencies="false" name="AGP (9.5.0)" variant="all" version="9.5.0">
 
     <issue
