@@ -135,8 +135,6 @@ private fun DetailsContent(
     actions: DetailsActions,
     modifier: Modifier = Modifier
 ) {
-    // Keyed by package so a different package starts at the top, while
-    // returning to this one restores where the user left off.
     val columnScroll = rememberSaveable(
         details.summary.packageName,
         details.archivePath,
