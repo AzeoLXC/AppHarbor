@@ -15,8 +15,6 @@ data class AppSummary(
     val lastUpdateTime: Long,
     val sourceApk: String?,
     val splitApks: List<String>,
-    // Search and sort keys are normalized once when the inventory loads,
-    // not on every keystroke in the search field.
     val labelKey: String = label.lowercase(Locale.ROOT),
     val packageKey: String = packageName.lowercase(Locale.ROOT)
 )
@@ -46,8 +44,6 @@ data class PackageDetails(
     val apkSizeBytes: Long = 0L,
     val targetSdk: Int = 0,
     val minSdk: Int = 0,
-    // Set only for an inspected archive whose package is already installed,
-    // so the UI can warn before a downgrade install is attempted.
     val installedVersionName: String? = null,
     val installedVersionCode: Long? = null
 ) {
