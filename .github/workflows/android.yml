@@ -11,13 +11,9 @@ on:
       - 'docs/**'
   workflow_dispatch:
 
-# Read-only by default. Only the publish job below can write, and it runs
-# solely for signed builds landing on main.
 permissions:
   contents: read
 
-# A newer push supersedes a queued validation run, but a main run that may
-# publish a release is never cancelled halfway.
 concurrency:
   group: android-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
@@ -54,10 +50,6 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
 
-      # Signing is prepared before the single Gradle invocation so the
-      # release variant built there is already the signed, publishable
-      # one. Without secrets the same invocation still validates the
-      # unsigned release variant and no release is published.
       - name: Prepare release signing
         id: signing
         env:
@@ -79,9 +71,6 @@ jobs:
           echo "available=true" >> "$GITHUB_OUTPUT"
           echo "store_file=${keystore_path}" >> "$GITHUB_OUTPUT"
 
-      # One Gradle invocation for tests, lint, and both APK variants.
-      # Separate invocations paid daemon startup, configuration, and
-      # dependency resolution again for every task group.
       - name: Test, lint, and build APKs
         env:
           ORG_GRADLE_PROJECT_APPHARBOR_STORE_FILE: ${{ steps.signing.outputs.store_file }}
