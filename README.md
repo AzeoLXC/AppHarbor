@@ -117,7 +117,7 @@ The app uses a single `ComponentActivity`, a ViewModel with `StateFlow`, and typ
 
 Build CI and Release are separate workflows. The **Build CI** workflow runs on pushes and pull requests with read-only permission and no signing secrets. It validates the Gradle Wrapper, installs JDK 21 and Android SDK Platform 37.1, then runs unit tests, lint, and the debug and unsigned release builds in a single Gradle invocation, reports APK sizes, and uploads a debug APK artifact with its SHA-256 checksum. A push never publishes a GitHub Release.
 
-The **Release** workflow runs only when started manually from the Actions tab. It is the only workflow that uses the signing secrets and write permission: it builds the signed release APK and publishes the GitHub Release with the APK and its `.sha256` checksum. To enable signed releases, generate a keystore locally and keep it outside the repository:
+The **Release** workflow runs only when started manually from the Actions tab or when a signed `v*` tag pointing at a `main` commit is pushed. It is the only workflow that uses the signing secrets and write permission: it builds the signed release APK and publishes the GitHub Release with the APK and its `.sha256` checksum. If no release has been published for seven days and `main` carries unreleased commits with green Build CI, the maintainer's assistant may push a signed `vYYYYMMDD-<6-character-commit-SHA>` tag to trigger one release for that seven-day window. To enable signed releases, generate a keystore locally and keep it outside the repository:
 
 ```bash
 keytool -genkeypair -v -storetype JKS -keystore appharbor-release.jks -alias appharbor -keyalg RSA -keysize 2048 -validity 10000
