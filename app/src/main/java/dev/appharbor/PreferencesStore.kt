@@ -31,8 +31,6 @@ class PreferencesStore(context: Context) {
     fun savedLists(): List<SavedList> {
         val raw = preferences.getString(KEY_SAVED_LISTS, "[]")
         val array = runCatching { JSONArray(raw) }.getOrElse {
-            // Keep the unreadable payload under a backup key instead of
-            // letting the next save silently overwrite the only copy.
             if (!raw.isNullOrBlank() && raw != "[]" &&
                 !preferences.contains(KEY_SAVED_LISTS_CORRUPT)
             ) {
@@ -65,8 +63,6 @@ class PreferencesStore(context: Context) {
         val id: Long = timestamp
     )
 
-    // Committed synchronously: install feedback must survive the process
-    // being killed while Android's installer is in the foreground.
     fun saveInstallFeedback(feedback: InstallFeedback) {
         preferences.edit()
             .putBoolean(KEY_INSTALL_SUCCESS, feedback.success)
@@ -106,8 +102,6 @@ class PreferencesStore(context: Context) {
             list.packages.forEach(packages::put)
             array.put(JSONObject().put("name", list.name).put("packages", packages))
         }
-        // Committed synchronously: a saved list the user just created must
-        // survive the process being killed right after.
         preferences.edit().putString(KEY_SAVED_LISTS, array.toString()).commit()
     }
 
