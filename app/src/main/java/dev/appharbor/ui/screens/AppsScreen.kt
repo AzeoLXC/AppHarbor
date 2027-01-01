@@ -101,8 +101,6 @@ fun AppsScreen(
             state.settings.includeDisabled
         )
     )
-    // Saveable so scroll position survives tab switches, returning from
-    // package details, and process recreation.
     val gridState = rememberSaveable(saver = LazyGridState.Saver) {
         LazyGridState()
     }
