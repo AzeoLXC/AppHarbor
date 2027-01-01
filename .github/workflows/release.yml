@@ -27,31 +27,36 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Verify release tag
-        if: github.ref_type == 'tag'
+      - name: Verify release source
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" && "${GITHUB_REF}" != "refs/heads/main" ]]; then
+            echo "::error::Manual release must run from the main branch."
+            exit 1
+          fi
           git fetch origin main
           if ! git merge-base --is-ancestor "${GITHUB_SHA}" origin/main; then
-            echo "::error::Tag ${GITHUB_REF_NAME} does not point at a commit on main."
+            echo "::error::${GITHUB_REF_NAME} does not point at a commit on main."
             exit 1
           fi
-          tag_type="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${GITHUB_REF_NAME}" --jq '.object.type')"
-          tag_sha="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${GITHUB_REF_NAME}" --jq '.object.sha')"
-          if [[ "${tag_type}" != "tag" ]]; then
-            echo "::error::Tag ${GITHUB_REF_NAME} is not an annotated signed tag."
-            exit 1
-          fi
-          verified="$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${tag_sha}" --jq '.verification.verified')"
-          if [[ "${verified}" != "true" ]]; then
-            echo "::error::Tag ${GITHUB_REF_NAME} signature is not verified."
-            exit 1
-          fi
-          if gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
-            echo "::error::Release ${GITHUB_REF_NAME} already exists."
-            exit 1
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            tag_type="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${GITHUB_REF_NAME}" --jq '.object.type')"
+            tag_sha="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${GITHUB_REF_NAME}" --jq '.object.sha')"
+            if [[ "${tag_type}" != "tag" ]]; then
+              echo "::error::Tag ${GITHUB_REF_NAME} is not an annotated signed tag."
+              exit 1
+            fi
+            verified="$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${tag_sha}" --jq '.verification.verified')"
+            if [[ "${verified}" != "true" ]]; then
+              echo "::error::Tag ${GITHUB_REF_NAME} signature is not verified."
+              exit 1
+            fi
+            if gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+              echo "::error::Release ${GITHUB_REF_NAME} already exists."
+              exit 1
+            fi
           fi
 
       - name: Validate Gradle Wrapper
@@ -154,17 +159,13 @@ jobs:
           set -euo pipefail
           artifact_dir="${RUNNER_TEMP}/appharbor-artifact"
           if gh release view "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
-            gh release upload "${RELEASE_TAG}" \
-              "${artifact_dir}/${APK_NAME}" \
-              "${artifact_dir}/${APK_NAME}.sha256" \
-              --repo "${GITHUB_REPOSITORY}" \
-              --clobber
-          else
-            gh release create "${RELEASE_TAG}" \
-              "${artifact_dir}/${APK_NAME}" \
-              "${artifact_dir}/${APK_NAME}.sha256" \
-              --repo "${GITHUB_REPOSITORY}" \
-              --title "${RELEASE_TAG}" \
-              --target "${GITHUB_SHA}" \
-              --generate-notes
+            echo "::error::Release ${RELEASE_TAG} already exists; refusing to overwrite its assets."
+            exit 1
           fi
+          gh release create "${RELEASE_TAG}" \
+            "${artifact_dir}/${APK_NAME}" \
+            "${artifact_dir}/${APK_NAME}.sha256" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "${RELEASE_TAG}" \
+            --target "${GITHUB_SHA}" \
+            --generate-notes
