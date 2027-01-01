@@ -122,9 +122,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // Only intercept back when there is in-app state to unwind.
-            // At the root, leaving the handler disabled keeps the system
-            // predictive-back gesture and animation working.
             BackHandler(
                 enabled = state.dialog != null ||
                     state.route != AppRoute.Main ||
@@ -186,8 +183,6 @@ class MainActivity : ComponentActivity() {
 
     private fun restoreState(savedInstanceState: Bundle?) {
         if (savedInstanceState == null) {
-            // First launch: a later rotation must not replay a restore
-            // over the surviving ViewModel state.
             viewModel.markRestored()
             return
         }
