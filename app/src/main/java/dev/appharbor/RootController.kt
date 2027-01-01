@@ -238,7 +238,7 @@ object RootController {
         Regex("(?im)^\\s*failure\\b"),
         Regex("(?im)^\\s*failed\\b"),
         Regex("(?im)^\\s*error\\b"),
-        Regex("(?im)\\bexception\\b")
+        Regex("(?im)^\\s*exception\\b")
     )
 
     private const val TIMEOUT_NANOS = 120_000_000_000L
