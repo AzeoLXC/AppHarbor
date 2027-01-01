@@ -26,8 +26,8 @@ android {
         applicationId = "dev.appharbor.mobile"
         minSdk = 24
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.0.3"
+        versionCode = 5
+        versionName = "1.0.4"
     }
 
     signingConfigs {
@@ -65,8 +65,6 @@ android {
     lint {
         abortOnError = true
         checkReleaseBuilds = true
-        // Keep only narrowly scoped legacy findings that cannot be fixed
-        // without changing core package-inventory behavior.
         baseline = file("lint-baseline.xml")
     }
 }
