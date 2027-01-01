@@ -38,9 +38,6 @@ class InstallStatusReceiver : BroadcastReceiver() {
         deliver(context, success, message)
     }
 
-    // Persist first, then broadcast for the immediate case. The stored copy
-    // is consumed on the next resume if the process died in between, and
-    // the timestamp lets the UI drop the duplicate.
     private fun deliver(context: Context, success: Boolean, message: String) {
         val timestamp = System.currentTimeMillis()
         val feedbackId = timestamp xor System.nanoTime()
