@@ -402,8 +402,6 @@ private fun RootConfirmationDialog(
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    // Every target package stays inspectable before the
-                    // action is confirmed, however long the list is.
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
