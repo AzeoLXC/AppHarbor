@@ -1,0 +1,134 @@
+name: Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build signed APK and publish release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Validate Gradle Wrapper
+        uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Set up JDK
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+
+      - name: Install Android SDK packages
+        run: sdkmanager --install "platforms;android-37.1" "build-tools;36.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Prepare release signing
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.APPHARBOR_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.APPHARBOR_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.APPHARBOR_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.APPHARBOR_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$KEYSTORE_BASE64" || -z "$KEYSTORE_PASSWORD" || -z "$KEY_ALIAS" || -z "$KEY_PASSWORD" ]]; then
+            echo "::error::Release signing secrets are missing. Add the four APPHARBOR signing secrets described in README.md, then run this workflow again."
+            exit 1
+          fi
+
+          keystore_path="${RUNNER_TEMP}/appharbor-release.jks"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore_path"
+          keytool -list -storetype JKS -keystore "$keystore_path" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS"
+          echo "store_file=${keystore_path}" >> "$GITHUB_OUTPUT"
+
+      - name: Test, lint, and build signed release APK
+        env:
+          ORG_GRADLE_PROJECT_APPHARBOR_STORE_FILE: ${{ steps.signing.outputs.store_file }}
+          ORG_GRADLE_PROJECT_APPHARBOR_STORE_PASSWORD: ${{ secrets.APPHARBOR_KEYSTORE_PASSWORD }}
+          ORG_GRADLE_PROJECT_APPHARBOR_KEY_ALIAS: ${{ secrets.APPHARBOR_KEY_ALIAS }}
+          ORG_GRADLE_PROJECT_APPHARBOR_KEY_PASSWORD: ${{ secrets.APPHARBOR_KEY_PASSWORD }}
+        run: |
+          bash ./gradlew --stacktrace \
+            testDebugUnitTest lintDebug assembleRelease \
+            2>&1 | tee /tmp/appharbor-release.log
+          test ${PIPESTATUS[0]} -eq 0
+
+      - name: Annotate validation failures
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          path = Path("/tmp/appharbor-release.log")
+          if path.exists():
+              lines = path.read_text(errors="replace").splitlines()
+              interesting = [
+                  line for line in lines
+                  if re.search(r"(^e: |error:|FAILURE:|What went wrong|Lint found|Execution failed|\.kt:[0-9]+|\.xml:[0-9]+)", line)
+              ]
+              if interesting:
+                  message = "\n".join(interesting[:40])[:6000]
+                  message = message.replace("%", "%25").replace("\n", "%0A").replace("\r", "%0D")
+                  print(f"::error title=release validation::{message}")
+          PY
+
+      - name: Prepare versioned APK
+        id: versioned_apk
+        run: |
+          set -euo pipefail
+          release_tag="v$(date -u +%Y%m%d)-${GITHUB_SHA:0:6}"
+          apk_name="AppHarbor-${release_tag}.apk"
+          mkdir -p "${RUNNER_TEMP}/appharbor-artifact"
+          cp app/build/outputs/apk/release/app-release.apk \
+            "${RUNNER_TEMP}/appharbor-artifact/${apk_name}"
+          (
+            cd "${RUNNER_TEMP}/appharbor-artifact"
+            sha256sum "${apk_name}" > "${apk_name}.sha256"
+          )
+          echo "tag=${release_tag}" >> "${GITHUB_OUTPUT}"
+          echo "name=${apk_name}" >> "${GITHUB_OUTPUT}"
+          stat --printf='- Signed release: %s bytes\n' \
+            "${RUNNER_TEMP}/appharbor-artifact/${apk_name}" \
+            >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.versioned_apk.outputs.tag }}
+          APK_NAME: ${{ steps.versioned_apk.outputs.name }}
+        run: |
+          set -euo pipefail
+          artifact_dir="${RUNNER_TEMP}/appharbor-artifact"
+          if gh release view "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${RELEASE_TAG}" \
+              "${artifact_dir}/${APK_NAME}" \
+              "${artifact_dir}/${APK_NAME}.sha256" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --clobber
+          else
+            gh release create "${RELEASE_TAG}" \
+              "${artifact_dir}/${APK_NAME}" \
+              "${artifact_dir}/${APK_NAME}.sha256" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "${RELEASE_TAG}" \
+              --target "${GITHUB_SHA}" \
+              --generate-notes
+          fi
