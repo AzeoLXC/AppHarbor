@@ -355,7 +355,7 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
                 runCatchingCancellable {
                     withContext(Dispatchers.IO) {
                         val file = archiveManager.copyImport(uri) { progress ->
-                            updateProgress(import = progress)
+                            updateImportProgress(progress)
                         }
                         val details = repository.inspectArchive(file)
                         if (details == null) {
@@ -429,7 +429,7 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
                 runCatchingCancellable {
                     withContext(Dispatchers.IO) {
                         archiveManager.export(selected, uri) { progress ->
-                            updateProgress(export = progress)
+                            updateExportProgress(progress)
                         }
                     }
                 }
@@ -689,22 +689,20 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
                 repository.icon(packageName, archivePath, targetPx)
             }
 
-    private fun updateProgress(
-        import: Float? = _state.value.importProgress,
-        export: Float? = _state.value.exportProgress
-    ) {
-        val current = _state.value
-        fun changed(old: Float?, new: Float?): Boolean =
-            (old == null) != (new == null) ||
-                (old != null && new != null &&
-                    (old * 100).toInt() != (new * 100).toInt())
-        if (!changed(current.importProgress, import) &&
-            !changed(current.exportProgress, export)
-        ) {
-            return
-        }
-        updateState { it.copy(importProgress = import, exportProgress = export) }
+    private fun updateImportProgress(progress: Float?) {
+        if (!progressChanged(_state.value.importProgress, progress)) return
+        updateState { it.copy(importProgress = progress) }
     }
+
+    private fun updateExportProgress(progress: Float?) {
+        if (!progressChanged(_state.value.exportProgress, progress)) return
+        updateState { it.copy(exportProgress = progress) }
+    }
+
+    private fun progressChanged(old: Float?, new: Float?): Boolean =
+        (old == null) != (new == null) ||
+            (old != null && new != null &&
+                (old * 100).toInt() != (new * 100).toInt())
 
     private fun loadDetails(route: AppRoute) {
         detailsJob?.cancel()
