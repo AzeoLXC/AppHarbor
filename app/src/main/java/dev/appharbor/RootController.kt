@@ -11,8 +11,6 @@ data class RootResult(
 object RootController {
     private val safePackage = Regex("^[A-Za-z0-9_.]+$")
 
-    // Packages whose disable, clear, force-stop, or uninstall can break the
-    // current user session. Enable stays allowed so they can be recovered.
     private val criticalPackages = setOf(
         "android",
         "com.android.systemui",
@@ -113,8 +111,6 @@ object RootController {
                 segment.clear()
             }
         }
-        // A package without a marker never reported back, so it cannot be
-        // counted as a success.
         packages.filterNot { it in seen }.forEach { failed += it }
         return ParsedOutput(failed.distinct())
     }
@@ -126,8 +122,6 @@ object RootController {
         return parts[1] to code
     }
 
-    // Exit code 0 is not proof on its own: pm can print a failure or leave
-    // the package in the previous state while still exiting 0.
     private fun hasExpectedResult(action: RootAction, segment: CharSequence): Boolean {
         val text = segment.toString()
         return when (action) {
@@ -241,8 +235,6 @@ object RootController {
         Regex("(?im)\\bexception\\b")
     )
 
-    // Large batches and a slow root prompt share this budget, so it is
-    // deliberately longer than a single package action needs.
     private const val TIMEOUT_NANOS = 120_000_000_000L
     private const val DESTROY_TIMEOUT_NANOS = 3_000_000_000L
     private const val POLL_INTERVAL_MS = 50L
