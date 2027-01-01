@@ -1,0 +1,115 @@
+name: Build CI
+
+on:
+  push:
+    paths-ignore:
+      - 'README.md'
+      - 'docs/**'
+  pull_request:
+    paths-ignore:
+      - 'README.md'
+      - 'docs/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  build:
+    name: Build and validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Validate Gradle Wrapper
+        uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Set up JDK
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+
+      - name: Install Android SDK packages
+        run: sdkmanager --install "platforms;android-37.1" "build-tools;36.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Test, lint, and build APKs
+        run: |
+          bash ./gradlew --stacktrace \
+            testDebugUnitTest lintDebug assembleDebug assembleRelease \
+            2>&1 | tee /tmp/appharbor-build.log
+          test ${PIPESTATUS[0]} -eq 0
+
+      - name: Annotate validation failures
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          path = Path("/tmp/appharbor-build.log")
+          if path.exists():
+              lines = path.read_text(errors="replace").splitlines()
+              interesting = [
+                  line for line in lines
+                  if re.search(r"(^e: |error:|FAILURE:|What went wrong|Lint found|Execution failed|\.kt:[0-9]+|\.xml:[0-9]+)", line)
+              ]
+              if interesting:
+                  message = "\n".join(interesting[:40])[:6000]
+                  message = message.replace("%", "%25").replace("\n", "%0A").replace("\r", "%0D")
+                  print(f"::error title=build validation::{message}")
+          PY
+
+      - name: Report APK sizes
+        if: success()
+        run: |
+          {
+            echo "### APK sizes"
+            stat --printf='- Debug: %s bytes\n' app/build/outputs/apk/debug/app-debug.apk
+            stat --printf='- Release (unsigned): %s bytes\n' app/build/outputs/apk/release/app-release-unsigned.apk
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload test and lint reports on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: appharbor-validation-reports
+          path: |
+            app/build/reports/tests/
+            app/build/test-results/
+            app/build/reports/lint-results-debug.html
+            app/build/reports/lint-results-debug.xml
+            app/build/reports/lint-results-debug.txt
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Prepare debug APK artifact
+        run: |
+          set -euo pipefail
+          apk_name="AppHarbor-debug-v$(date -u +%Y%m%d)-${GITHUB_SHA:0:6}.apk"
+          mkdir -p "${RUNNER_TEMP}/appharbor-artifact"
+          cp app/build/outputs/apk/debug/app-debug.apk \
+            "${RUNNER_TEMP}/appharbor-artifact/${apk_name}"
+          (
+            cd "${RUNNER_TEMP}/appharbor-artifact"
+            sha256sum "${apk_name}" > "${apk_name}.sha256"
+          )
+
+      - name: Upload debug APK artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: appharbor-debug-apk
+          path: ${{ runner.temp }}/appharbor-artifact/
+          if-no-files-found: error
+          retention-days: 14
