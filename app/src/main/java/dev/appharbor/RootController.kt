@@ -55,16 +55,22 @@ object RootController {
         val parsed = parseOutput(result.output, targets, action)
         val failed = (parsed.failedPackages + blocked).distinct()
         val output = buildString {
-            append(
-                result.output.lineSequence()
-                    .filter { parseMarker(it) == null }
-                    .joinToString("\n")
-                    .trim()
-            )
+            if (parsed.failedPackages.isNotEmpty()) {
+                append("Failed package(s): ")
+                append(parsed.failedPackages.joinToString(", "))
+            }
             if (blocked.isNotEmpty()) {
                 if (isNotEmpty()) append('\n')
                 append("Blocked critical package(s): ")
                 append(blocked.joinToString(", "))
+            }
+            val rawOutput = result.output.lineSequence()
+                .filter { parseMarker(it) == null }
+                .joinToString("\n")
+                .trim()
+            if (rawOutput.isNotEmpty()) {
+                if (isNotEmpty()) append("\n\n")
+                append(rawOutput)
             }
         }
         return RootResult(
