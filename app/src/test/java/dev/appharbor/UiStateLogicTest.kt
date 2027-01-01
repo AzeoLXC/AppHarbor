@@ -37,7 +37,6 @@ class UiStateLogicTest {
         includeSystem = includeSystem,
         includeDisabled = includeDisabled,
         sort = sort,
-        // Keys are pre-normalized by the inventory load in production.
         labelKey = { it.label.lowercase() },
         packageKey = { it.packageName.lowercase() },
         system = { it.system },
@@ -47,7 +46,6 @@ class UiStateLogicTest {
 
     private fun packages(items: List<FakeApp>): List<String> = items.map { it.packageName }
 
-    // Filter categories, including the system+disabled overlap.
 
     @Test
     fun filterAllIncludesEveryCategory() {
@@ -89,7 +87,6 @@ class UiStateLogicTest {
         assertTrue(filter(items = emptyList(), filter = UiFilter.DISABLED).isEmpty())
     }
 
-    // Settings includeSystem / includeDisabled interaction.
 
     @Test
     fun hiddenSystemSettingRemovesSystemFromAll() {
@@ -148,7 +145,6 @@ class UiStateLogicTest {
         )
     }
 
-    // Search.
 
     @Test
     fun searchMatchesLabelCaseInsensitivelyAndTrimsQuery() {
@@ -178,7 +174,6 @@ class UiStateLogicTest {
 
     @Test
     fun searchCombinesWithFilter() {
-        // "a" matches every label, but the USER filter still applies.
         assertEquals(
             listOf("com.example.alpha", "com.example.beta"),
             packages(filter(query = "a", filter = UiFilter.USER))
@@ -186,7 +181,6 @@ class UiStateLogicTest {
         assertTrue(filter(query = "alpha", filter = UiFilter.SYSTEM).isEmpty())
     }
 
-    // Sort.
 
     @Test
     fun sortNameIsCaseInsensitiveWithPackageTieBreak() {
@@ -233,7 +227,6 @@ class UiStateLogicTest {
         assertEquals(listOf(systemEnabled, userEnabled), items)
     }
 
-    // Selection.
 
     @Test
     fun toggleSelectionAddsMissingPackage() {
@@ -299,7 +292,6 @@ class UiStateLogicTest {
         )
     }
 
-    // Saved lists.
 
     @Test
     fun sanitizeSavedListDedupesCountsMissingAndKeepsOrder() {
@@ -314,7 +306,6 @@ class UiStateLogicTest {
             listOf("com.example.beta", "com.example.alpha"),
             result.keptPackages
         )
-        // The duplicated missing package counts once.
         assertEquals(1, result.missingCount)
     }
 
@@ -345,7 +336,6 @@ class UiStateLogicTest {
         assertEquals(0, empty.missingCount)
     }
 
-    // Filter-active flag.
 
     @Test
     fun isFilterActiveTruthTable() {
@@ -358,7 +348,6 @@ class UiStateLogicTest {
         assertTrue(UiStateLogic.isFilterActive(UiFilter.ALL, false, false))
     }
 
-    // Empty-state resolution priority.
 
     @Test
     fun emptyReasonNoneWhenSomethingShownEvenWhileLoadingOrError() {
@@ -380,7 +369,6 @@ class UiStateLogicTest {
                 totalCount = 0, shownCount = 0, query = "", filterActive = false
             )
         )
-        // Refresh with a known inventory must not masquerade as first load.
         assertEquals(
             UiEmptyReason.SEARCH_EMPTY,
             UiStateLogic.resolveEmptyReason(
@@ -399,7 +387,6 @@ class UiStateLogicTest {
                 totalCount = 0, shownCount = 0, query = "x", filterActive = true
             )
         )
-        // Error with a previous inventory falls through to search/filter.
         assertEquals(
             UiEmptyReason.FILTER_EMPTY,
             UiStateLogic.resolveEmptyReason(
@@ -449,7 +436,6 @@ class UiStateLogicTest {
         )
     }
 
-    // Counts.
 
     @Test
     fun countsSplitsShownSystemAndUser() {
@@ -471,7 +457,6 @@ class UiStateLogicTest {
         )
     }
 
-    // Archive versus installed version relation.
 
     @Test
     fun versionRelationNewInstallWhenNotInstalled() {
