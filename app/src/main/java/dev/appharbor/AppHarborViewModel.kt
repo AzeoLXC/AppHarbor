@@ -82,8 +82,6 @@ data class AppUiState(
     val dialog: AppDialog? = null,
     val importProgress: Float? = null,
     val exportProgress: Float? = null,
-    // Derived once per inventory/query/filter/settings change by the
-    // ViewModel, never recomputed during composition.
     val shownApps: List<AppSummary> = emptyList(),
     val counts: UiCounts = UiCounts(0, 0, 0, 0),
     val totalSystem: Int = 0,
@@ -94,8 +92,6 @@ data class AppUiState(
     val isBusy: Boolean get() = busyOperations.isNotEmpty()
 }
 
-// Identity equality on purpose: comparing a 419-entry set on every state
-// update would cost more than the derived-state reuse saves.
 class InstalledPackageSet(val packages: Set<String>)
 
 class AppHarborViewModel(application: Application) : AndroidViewModel(application) {
@@ -149,8 +145,6 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
         selectedPackages: Collection<String>,
         route: AppRoute
     ) {
-        // The ViewModel survives rotation, so only the first restore after
-        // process death may overwrite state or reload details.
         if (restored) return
         restored = true
         updateState {
@@ -186,8 +180,6 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
         updateState { it.copy(filter = filter) }
     }
 
-    // Inventory tiles in Tools must never land on an empty list: opening a
-    // filter also re-enables the Settings switches that would hide it.
     fun openAppsFilter(filter: UiFilter) {
         updateState { state ->
             state.copy(
@@ -256,7 +248,9 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun closeDetails() {
         val route = _state.value.route
-        if (route is AppRoute.ArchiveDetails) {
+        if (route is AppRoute.ArchiveDetails &&
+            BusyOperation.INSTALL !in _state.value.busyOperations
+        ) {
             viewModelScope.launch(Dispatchers.IO) { File(route.path).delete() }
         }
         detailsJob?.cancel()
@@ -583,8 +577,6 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun confirmRootAction(dialog: AppDialog.ConfirmRoot) {
-        // Keep the dialog if another root operation is already running, so
-        // the confirmation is not silently lost.
         if (!beginOperation(BusyOperation.ROOT)) return
         dismissDialog()
         viewModelScope.launch {
@@ -621,6 +613,12 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
                 withContext(Dispatchers.IO) { archiveManager.install(File(route.path)) }
             }
             endOperation(BusyOperation.INSTALL)
+            val currentRoute = _state.value.route
+            if (currentRoute !is AppRoute.ArchiveDetails ||
+                currentRoute.path != route.path
+            ) {
+                withContext(Dispatchers.IO) { File(route.path).delete() }
+            }
             result.fold(
                 onSuccess = { message("Install request sent to Android.") },
                 onFailure = { error ->
@@ -635,8 +633,6 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun openAppSettings(packageName: String) {
-        // The user may disable or uninstall there, so the next resume must
-        // bypass the refresh throttle.
         refreshOnNextResume = true
         viewModelScope.launch { _effects.send(AppEffect.OpenAppSettings(packageName)) }
     }
@@ -650,7 +646,6 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
         if (feedbackId != 0L) {
             if (feedbackId == lastInstallFeedbackId) return
             lastInstallFeedbackId = feedbackId
-            // Clear only the matching persisted copy, never another install's.
             preferences.consumeInstallFeedback(expectedId = feedbackId)
         }
         message(message)
@@ -694,8 +689,6 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
                 repository.icon(packageName, archivePath, targetPx)
             }
 
-    // Progress callbacks arrive per copied chunk; only whole-percent
-    // changes are worth a state update and recomposition.
     private fun updateProgress(
         import: Float? = _state.value.importProgress,
         export: Float? = _state.value.exportProgress
@@ -730,7 +723,6 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                 }
             }
-            // A cancelled or superseded load must never overwrite newer state.
             if (generation != detailsGeneration || _state.value.route != route) {
                 return@launch
             }
