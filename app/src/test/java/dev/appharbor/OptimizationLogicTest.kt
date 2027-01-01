@@ -149,6 +149,25 @@ class OptimizationLogicTest {
     }
 
     @Test
+    fun rootParseIgnoresExceptionSegmentInPackageName() {
+        val enable = RootController.parseOutput(
+            "Package com.exception.app new state: enabled\n" +
+                "@@APPHARBOR@@ com.exception.app 0",
+            listOf("com.exception.app"),
+            RootAction.ENABLE
+        )
+        val failure = RootController.parseOutput(
+            "Exception occurred while executing 'enable':\n" +
+                "@@APPHARBOR@@ com.example.app 0",
+            listOf("com.example.app"),
+            RootAction.ENABLE
+        )
+
+        assertEquals(emptyList<String>(), enable.failedPackages)
+        assertEquals(listOf("com.example.app"), failure.failedPackages)
+    }
+
+    @Test
     fun rootGuardBlocksCriticalAndOwnPackagesExceptEnable() {
         val packages = listOf(
             "android",
