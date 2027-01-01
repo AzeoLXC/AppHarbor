@@ -115,9 +115,9 @@ The app uses a single `ComponentActivity`, a ViewModel with `StateFlow`, and typ
 
 ## GitHub Actions and signed releases
 
-The Android workflow runs on pushes, pull requests, and manual dispatches. It validates the Gradle Wrapper, installs JDK 21 and Android SDK Platform 37.1, then runs unit tests, lint, and the debug and release builds in a single Gradle invocation, reports APK sizes, and uploads a versioned APK artifact with its SHA-256 checksum. Actions are pinned to commit SHAs, and only the publish job holds write permission.
+Build CI and Release are separate workflows. The **Build CI** workflow runs on pushes and pull requests with read-only permission and no signing secrets. It validates the Gradle Wrapper, installs JDK 21 and Android SDK Platform 37.1, then runs unit tests, lint, and the debug and unsigned release builds in a single Gradle invocation, reports APK sizes, and uploads a debug APK artifact with its SHA-256 checksum. A push never publishes a GitHub Release.
 
-Pushes to `main` publish a GitHub Release when release signing is configured. To enable signed releases, generate a keystore locally and keep it outside the repository:
+The **Release** workflow runs only when started manually from the Actions tab. It is the only workflow that uses the signing secrets and write permission: it builds the signed release APK and publishes the GitHub Release with the APK and its `.sha256` checksum. To enable signed releases, generate a keystore locally and keep it outside the repository:
 
 ```bash
 keytool -genkeypair -v -storetype JKS -keystore appharbor-release.jks -alias appharbor -keyalg RSA -keysize 2048 -validity 10000
@@ -131,7 +131,7 @@ Add these repository Actions secrets under **Settings → Secrets and variables 
 - `APPHARBOR_KEY_ALIAS`: `appharbor`, or the alias selected above.
 - `APPHARBOR_KEY_PASSWORD`: key password.
 
-Keep a secure backup of the keystore and passwords. Android requires the same signing key for future APK updates. Without signing configuration, Actions uploads a debug APK artifact and skips GitHub Release publication.
+Keep a secure backup of the keystore and passwords. Android requires the same signing key for future APK updates. Without signing configuration, the Release workflow fails with an error and publishes nothing; Build CI is unaffected.
 
 ## License
 
