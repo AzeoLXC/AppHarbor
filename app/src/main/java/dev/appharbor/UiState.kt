@@ -2,8 +2,6 @@ package dev.appharbor
 
 import java.util.Locale
 
-// Pure UI state logic. No Android framework types here so QA can unit test
-// filter, sort, selection, and saved-list handling on the JVM.
 
 enum class UiFilter { ALL, USER, SYSTEM, DISABLED }
 
@@ -48,12 +46,8 @@ object UiStateLogic {
         lastUpdateTime: (T) -> Long
     ): List<T> {
         val needle = query.trim().lowercase(Locale.ROOT)
-        // Keys arrive pre-normalized from the inventory load, so filtering
-        // and sorting allocate no lowercase copies per keystroke.
         val filtered = items.filter { item ->
             (includeSystem || !system(item)) &&
-                // Keep the existing rule: the Disabled filter stays usable
-                // even when disabled apps are hidden in Settings.
                 (includeDisabled || filter == UiFilter.DISABLED || enabled(item)) &&
                 when (filter) {
                     UiFilter.ALL -> true
