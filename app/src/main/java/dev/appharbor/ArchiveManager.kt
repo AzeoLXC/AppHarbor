@@ -38,9 +38,6 @@ data class ExportPlan(
     val skippedPackages: List<String>
 )
 
-// Pure export planning: a package is exported only when its base APK and
-// every split APK are readable, so a partial split set is never reported
-// as a successful backup.
 object ExportPlanner {
     fun plan(
         apps: List<AppSummary>,
@@ -101,9 +98,6 @@ object ExportPlanner {
 class ArchiveManager(context: Context) {
     private val appContext = context.applicationContext
 
-    // Import copies live in the cache until their details screen closes.
-    // A process death in between would leak them, so stale copies are
-    // swept on the next launch.
     fun cleanupStaleImports(maxAgeMs: Long = STALE_IMPORT_MAX_AGE_MS) {
         val cutoff = System.currentTimeMillis() - maxAgeMs
         appContext.cacheDir.listFiles { file ->
@@ -181,9 +175,6 @@ class ArchiveManager(context: Context) {
         return copied
     }
 
-    // Streams the ZIP straight to the document the user picked. APK files
-    // are already compressed, so entries are stored without recompression
-    // and no intermediate archive is written to the cache.
     suspend fun export(
         apps: List<AppSummary>,
         destination: Uri,
@@ -200,7 +191,7 @@ class ArchiveManager(context: Context) {
         val skipped = plan.skippedPackages.toMutableList()
         var exportedPackages = 0
         var fileCount = 0
-        val totalBytes = plan.entries.sumOf { entry ->
+        var totalBytes = plan.entries.sumOf { entry ->
             runCatching { File(entry.sourcePath).length() }.getOrDefault(0L)
         }
         var copiedBytes = 0L
@@ -211,9 +202,6 @@ class ArchiveManager(context: Context) {
                 zip.setLevel(Deflater.NO_COMPRESSION)
                 plan.entries.groupBy { it.packageName }
                     .forEach { (packageName, entries) ->
-                        // Files can change between planning and copying;
-                        // recheck the whole set so a package is never
-                        // archived incomplete.
                         val stillComplete = entries.all { entry ->
                             File(entry.sourcePath).let {
                                 it.isFile && it.canRead()
@@ -221,6 +209,16 @@ class ArchiveManager(context: Context) {
                         }
                         if (!stillComplete) {
                             skipped += packageName
+                            totalBytes -= entries.sumOf { entry ->
+                                runCatching { File(entry.sourcePath).length() }
+                                    .getOrDefault(0L)
+                            }
+                            if (totalBytes > 0) {
+                                onProgress(
+                                    (copiedBytes.toFloat() / totalBytes)
+                                        .coerceIn(0f, 1f)
+                                )
+                            }
                             return@forEach
                         }
                         entries.forEach { entry ->
@@ -244,8 +242,6 @@ class ArchiveManager(context: Context) {
                 error("No complete APK set was readable for export.")
             }
         } catch (error: Exception) {
-            // Never leave a partial archive behind to be mistaken for a
-            // complete backup, including after a user cancellation.
             runCatching {
                 DocumentsContract.deleteDocument(
                     appContext.contentResolver,
