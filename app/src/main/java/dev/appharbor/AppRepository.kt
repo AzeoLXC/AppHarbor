@@ -20,8 +20,6 @@ class AppRepository(context: Context) {
     private val appContext = context.applicationContext
     private val pm: PackageManager = appContext.packageManager
 
-    // Bounded by bytes, not entry count: a few oversized icons cannot push
-    // the cache far past its budget.
     private val iconCache = object : LruCache<String, Bitmap>(ICON_CACHE_KB) {
         override fun sizeOf(key: String, value: Bitmap): Int =
             (value.byteCount / 1024).coerceAtLeast(1)
@@ -44,8 +42,6 @@ class AppRepository(context: Context) {
                 PackageManager.GET_SIGNATURES
             }
 
-    // One PackageManager call for the whole inventory instead of one
-    // getPackageInfo round trip per package.
     fun installedApps(): List<AppSummary> =
         installedPackages().mapNotNull { info ->
             val appInfo = info.applicationInfo ?: return@mapNotNull null
@@ -83,7 +79,6 @@ class AppRepository(context: Context) {
     ): Bitmap? {
         val key = iconKey(packageName, archivePath, targetPx)
         iconCache.get(key)?.let { return it }
-        // Dedupe concurrent loads of the same icon behind a striped lock.
         synchronized(iconLocks[(key.hashCode() and Int.MAX_VALUE) % ICON_LOCK_STRIPES]) {
             iconCache.get(key)?.let { return it }
             val drawable = runCatching {
@@ -102,8 +97,6 @@ class AppRepository(context: Context) {
         }
     }
 
-    // Drop icons whose package changed version or disappeared, so an
-    // updated app does not keep showing its old icon.
     fun invalidateIcons(previous: List<AppSummary>, current: List<AppSummary>) {
         val currentByPackage = current.associateBy { it.packageName }
         previous.forEach { old ->
@@ -119,8 +112,6 @@ class AppRepository(context: Context) {
         }
     }
 
-    // Icons render at the size the row actually shows on this display
-    // density, bucketed so nearby sizes share one cache entry.
     private fun iconBucket(targetPx: Int): Int =
         ICON_BUCKETS.firstOrNull { it >= targetPx } ?: ICON_BUCKETS.last()
 
@@ -251,12 +242,12 @@ class AppRepository(context: Context) {
         val certificate = runCatching {
             if (Build.VERSION.SDK_INT >= 28) {
                 val signingInfo = info.signingInfo ?: return@runCatching null
-                val signers = if (signingInfo.hasMultipleSigners()) {
-                    signingInfo.apkContentsSigners
+                if (signingInfo.hasMultipleSigners()) {
+                    signingInfo.apkContentsSigners?.firstOrNull()?.toByteArray()
                 } else {
-                    signingInfo.signingCertificateHistory
+                    signingInfo.signingCertificateHistory?.lastOrNull()
+                        ?.toByteArray()
                 }
-                signers?.firstOrNull()?.toByteArray()
             } else {
                 @Suppress("DEPRECATION")
                 info.signatures?.firstOrNull()?.toByteArray()
