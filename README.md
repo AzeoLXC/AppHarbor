@@ -2,7 +2,7 @@
 
 AppHarbor is a native Android app inventory and package utility built with Kotlin and Jetpack Compose Material 3 Expressive. It provides a searchable view of installed packages, detailed package inspection, APK import and export tools, saved package lists, and optional root-powered package actions.
 
-Current version: **1.0.3** (`versionCode 4`)
+Current version: **1.0.4** (`versionCode 5`)
 
 ## Screenshots
 
