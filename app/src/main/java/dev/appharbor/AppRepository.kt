@@ -192,13 +192,13 @@ class AppRepository(context: Context) {
                 dangerous = (protection and PermissionInfo.PROTECTION_MASK_BASE) ==
                     PermissionInfo.PROTECTION_DANGEROUS
             )
-        }
+        }.distinctBy { it.name }
         val components = buildList {
             info.activities.orEmpty().forEach { add(it.asRecord("Activity")) }
             info.services.orEmpty().forEach { add(it.asRecord("Service")) }
             info.receivers.orEmpty().forEach { add(it.asRecord("Receiver")) }
             info.providers.orEmpty().forEach { add(it.asRecord("Provider")) }
-        }
+        }.distinctBy { it.type to it.name }
         val installed = if (archivePath == null) {
             null
         } else {
