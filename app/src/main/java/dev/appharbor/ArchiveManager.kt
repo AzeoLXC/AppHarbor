@@ -137,6 +137,12 @@ class ArchiveManager(context: Context) {
         }
     }
 
+    private fun deleteDocument(uri: Uri) {
+        runCatching {
+            DocumentsContract.deleteDocument(appContext.contentResolver, uri)
+        }
+    }
+
     private fun querySize(uri: Uri): Long? = runCatching {
         appContext.contentResolver.query(
             uri,
@@ -180,14 +186,25 @@ class ArchiveManager(context: Context) {
         destination: Uri,
         onProgress: (Float?) -> Unit = {}
     ): ExportResult {
-        val plan = ExportPlanner.plan(apps) { path ->
-            File(path).let { it.isFile && it.canRead() }
+        val plan = try {
+            ExportPlanner.plan(apps) { path ->
+                File(path).let { it.isFile && it.canRead() }
+            }.also { planned ->
+                if (planned.exportedPackages == 0 || planned.entries.isEmpty()) {
+                    error("No complete APK set was readable for export.")
+                }
+            }
+        } catch (error: Exception) {
+            deleteDocument(destination)
+            throw error
         }
-        if (plan.exportedPackages == 0 || plan.entries.isEmpty()) {
-            error("No complete APK set was readable for export.")
+        val output = try {
+            appContext.contentResolver.openOutputStream(destination, "wt")
+                ?: error("The destination could not be opened.")
+        } catch (error: Exception) {
+            deleteDocument(destination)
+            throw error
         }
-        val output = appContext.contentResolver.openOutputStream(destination, "wt")
-            ?: error("The destination could not be opened.")
         val skipped = plan.skippedPackages.toMutableList()
         var exportedPackages = 0
         var fileCount = 0
@@ -242,12 +259,7 @@ class ArchiveManager(context: Context) {
                 error("No complete APK set was readable for export.")
             }
         } catch (error: Exception) {
-            runCatching {
-                DocumentsContract.deleteDocument(
-                    appContext.contentResolver,
-                    destination
-                )
-            }
+            deleteDocument(destination)
             throw error
         } finally {
             onProgress(null)
