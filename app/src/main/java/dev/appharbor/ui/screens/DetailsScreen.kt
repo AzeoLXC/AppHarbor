@@ -1,6 +1,7 @@
 package dev.appharbor.ui.screens
 
 import android.graphics.Bitmap
+import android.os.Build
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -280,6 +281,7 @@ private fun DetailsHero(
                 AppIcon(
                     packageName = app.packageName,
                     archivePath = details.archivePath,
+                    iconVersion = app.lastUpdateTime,
                     loadIcon = actions.loadIcon,
                     cachedIcon = actions.cachedIcon,
                     size = 72.dp
@@ -419,6 +421,23 @@ private fun PackageInfoCard(
         }
         if (details.minSdk > 0) {
             InfoRow("Minimum SDK", details.minSdk.toString())
+        }
+        if (details.minSdk > Build.VERSION.SDK_INT) {
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "This APK needs Android API ${details.minSdk} " +
+                        "or newer. This device runs API " +
+                        "${Build.VERSION.SDK_INT}, so Android will " +
+                        "refuse to install it.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
         }
         InfoRow("Permissions", details.permissions.size.toString())
         InfoRow("Components", details.components.size.toString())
