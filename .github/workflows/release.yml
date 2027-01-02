@@ -32,6 +32,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          version_name="$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)"
+          if [[ ! "${version_name}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Could not parse a YY.month.patch versionName from app/build.gradle.kts."
+            exit 1
+          fi
+          echo "RELEASE_TAG=v${version_name}" >> "${GITHUB_ENV}"
           if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" && "${GITHUB_REF}" != "refs/heads/main" ]]; then
             echo "::error::Manual release must run from the main branch."
             exit 1
@@ -42,6 +48,10 @@ jobs:
             exit 1
           fi
           if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            if [[ "${GITHUB_REF_NAME}" != "v${version_name}" ]]; then
+              echo "::error::Tag ${GITHUB_REF_NAME} does not match versionName ${version_name}; expected v${version_name}."
+              exit 1
+            fi
             tag_type="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${GITHUB_REF_NAME}" --jq '.object.type')"
             tag_sha="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${GITHUB_REF_NAME}" --jq '.object.sha')"
             if [[ "${tag_type}" != "tag" ]]; then
@@ -131,19 +141,11 @@ jobs:
         id: versioned_apk
         run: |
           set -euo pipefail
-          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
-            release_tag="${GITHUB_REF_NAME}"
-          else
-            release_tag="v$(date -u +%Y%m%d)-${GITHUB_SHA:0:6}"
-          fi
+          release_tag="${RELEASE_TAG}"
           apk_name="AppHarbor-${release_tag}.apk"
           mkdir -p "${RUNNER_TEMP}/appharbor-artifact"
           cp app/build/outputs/apk/release/app-release.apk \
             "${RUNNER_TEMP}/appharbor-artifact/${apk_name}"
-          (
-            cd "${RUNNER_TEMP}/appharbor-artifact"
-            sha256sum "${apk_name}" > "${apk_name}.sha256"
-          )
           echo "tag=${release_tag}" >> "${GITHUB_OUTPUT}"
           echo "name=${apk_name}" >> "${GITHUB_OUTPUT}"
           stat --printf='- Signed release: %s bytes\n' \
@@ -164,7 +166,6 @@ jobs:
           fi
           gh release create "${RELEASE_TAG}" \
             "${artifact_dir}/${APK_NAME}" \
-            "${artifact_dir}/${APK_NAME}.sha256" \
             --repo "${GITHUB_REPOSITORY}" \
             --title "${RELEASE_TAG}" \
             --target "${GITHUB_SHA}" \
