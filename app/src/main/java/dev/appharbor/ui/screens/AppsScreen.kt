@@ -377,7 +377,9 @@ private fun SelectionBar(
     shown: List<AppSummary>,
     actions: AppsActions
 ) {
-    val inView = shown.count { it.packageName in state.selectedPackages }
+    val inView = remember(shown, state.selectedPackages) {
+        shown.count { it.packageName in state.selectedPackages }
+    }
     Surface(
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.primaryContainer,
