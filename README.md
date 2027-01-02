@@ -58,7 +58,7 @@ AppHarbor targets Android 15 (API 35) and compiles against API 37.1.
 
 Signed APK builds are published on the [GitHub Releases page](https://github.com/AzeoLXC/AppHarbor/releases).
 
-Versions use the `YY.month.patch` format: the two-digit year, the release month, and a patch number that increments for each additional release within the same month. For example, `27.1.1` is the first January 2027 release and `27.1.2` would be the next release that month. Release tags match the version, such as `v27.1.1`, and the APK asset is named after the tag, such as `AppHarbor-v27.1.1.apk`. GitHub shows the SHA-256 digest of the asset on the release page, so no separate checksum file is published.
+Versions use the `YY.month.patch` format: the two-digit year, the release month, and a patch number that increments for each additional release within the same month. For example, `27.1.1` is the first January 2027 release and `27.1.2` would be the next release that month. Release tags match the version, such as `v27.1.1`. Each release publishes five APKs named after the tag: `AppHarbor-v27.1.1-universal.apk` plus one per ABI (`arm64-v8a`, `armeabi-v7a`, `x86_64`, and `x86`). The universal APK works on every supported device and is the default choice. The per-ABI APKs carry the same version and signing and are slightly smaller for people who know their device architecture. GitHub shows the SHA-256 digest of each asset on the release page, so no separate checksum file is published.
 
 ## Permissions and privacy
 
@@ -88,10 +88,10 @@ Clone the repository and build the debug APK with the Gradle Wrapper:
 bash ./gradlew assembleDebug
 ```
 
-The debug APK is written to:
+The universal debug APK is written to:
 
 ```text
-app/build/outputs/apk/debug/app-debug.apk
+app/build/outputs/apk/debug/app-universal-debug.apk
 ```
 
 Run the local validation tasks with:
@@ -115,9 +115,9 @@ The app uses a single `ComponentActivity`, a ViewModel with `StateFlow`, and typ
 
 ## GitHub Actions and signed releases
 
-Build CI and Release are separate workflows. The **Build CI** workflow runs on pushes and pull requests with read-only permission and no signing secrets. It validates the Gradle Wrapper, installs JDK 21 and Android SDK Platform 37.1, then runs unit tests, lint, and the debug and unsigned release builds in a single Gradle invocation, reports APK sizes, and uploads a debug APK artifact. A push never publishes a GitHub Release.
+Build CI and Release are separate workflows. The **Build CI** workflow runs on pushes and pull requests with read-only permission and no signing secrets. It validates the Gradle Wrapper, installs JDK 21 and Android SDK Platform 37.1, then runs unit tests, lint, and the debug and unsigned release builds in a single Gradle invocation, reports APK sizes, verifies the ABI packaging, and uploads an artifact with the five unsigned release variants and the universal debug APK. A push never publishes a GitHub Release.
 
-The **Release** workflow runs only when started manually from the Actions tab or when a signed `v<versionName>` tag pointing at a `main` commit is pushed. It is the only workflow that uses the signing secrets and write permission: it builds the signed release APK and publishes the GitHub Release with the APK as its only asset. If no release has been published for seven days and `main` carries unreleased commits with green Build CI, the maintainer's assistant may push a signed `v<versionName>` tag to trigger one release for that seven-day window. To enable signed releases, generate a keystore locally and keep it outside the repository:
+The **Release** workflow runs only when started manually from the Actions tab or when a signed `v<versionName>` tag pointing at a `main` commit is pushed. It is the only workflow that uses the signing secrets and write permission: it builds the signed release APKs and publishes the GitHub Release with the universal and per-ABI APKs as its only assets. If no release has been published for seven days and `main` carries unreleased commits with green Build CI, the maintainer's assistant may push a signed `v<versionName>` tag to trigger one release for that seven-day window. To enable signed releases, generate a keystore locally and keep it outside the repository:
 
 ```bash
 keytool -genkeypair -v -storetype JKS -keystore appharbor-release.jks -alias appharbor -keyalg RSA -keysize 2048 -validity 10000
