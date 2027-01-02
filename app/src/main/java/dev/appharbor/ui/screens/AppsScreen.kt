@@ -512,6 +512,7 @@ private fun AppRow(
         ) {
             AppIcon(
                 packageName = app.packageName,
+                iconVersion = app.lastUpdateTime,
                 loadIcon = loadIcon,
                 cachedIcon = cachedIcon,
                 size = 52.dp
