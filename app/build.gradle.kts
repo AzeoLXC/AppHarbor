@@ -26,8 +26,8 @@ android {
         applicationId = "dev.appharbor.mobile"
         minSdk = 24
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.0.6"
+        versionCode = 2701001
+        versionName = "27.1.1"
     }
 
     signingConfigs {
