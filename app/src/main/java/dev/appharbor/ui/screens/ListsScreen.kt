@@ -23,6 +23,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -165,13 +166,15 @@ private fun SavedListCard(
     onApply: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val sanitation = if (state.hasLoaded) {
-        UiStateLogic.sanitizeSavedList(
-            list.packages,
-            state.installedPackages.packages
-        )
-    } else {
-        null
+    val sanitation = remember(list, state.installedPackages, state.hasLoaded) {
+        if (state.hasLoaded) {
+            UiStateLogic.sanitizeSavedList(
+                list.packages,
+                state.installedPackages.packages
+            )
+        } else {
+            null
+        }
     }
     Card(
         modifier = Modifier.fillMaxWidth(),
