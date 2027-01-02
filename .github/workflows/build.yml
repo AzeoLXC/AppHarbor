@@ -78,9 +78,40 @@ jobs:
         run: |
           {
             echo "### APK sizes"
-            stat --printf='- Debug: %s bytes\n' app/build/outputs/apk/debug/app-debug.apk
-            stat --printf='- Release (unsigned): %s bytes\n' app/build/outputs/apk/release/app-release-unsigned.apk
+            for apk in app/build/outputs/apk/debug/*.apk app/build/outputs/apk/release/*.apk; do
+              stat --printf='- %n: %s bytes\n' "${apk}"
+            done
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Verify ABI packaging
+        if: success()
+        run: |
+          python3 - <<'PY'
+          import glob
+          import os
+          import sys
+          import zipfile
+
+          abis = ["arm64-v8a", "armeabi-v7a", "x86", "x86_64"]
+          out = "app/build/outputs/apk/release"
+          apks = sorted(glob.glob(os.path.join(out, "*.apk")))
+          if len(apks) != 5:
+              sys.exit(f"Expected exactly 5 release APKs, found {len(apks)}: {apks}")
+          for variant in ["universal"] + abis:
+              matches = [p for p in apks if f"-{variant}-release" in os.path.basename(p)]
+              if len(matches) != 1:
+                  sys.exit(f"Expected exactly one {variant} APK, found {matches}")
+              with zipfile.ZipFile(matches[0]) as archive:
+                  found = {
+                      name.split("/")[1]
+                      for name in archive.namelist()
+                      if name.startswith("lib/") and name.count("/") >= 2
+                  }
+              expected = set(abis) if variant == "universal" else {variant}
+              if found != expected:
+                  sys.exit(f"{matches[0]} contains ABIs {sorted(found)}, expected {sorted(expected)}")
+          print("ABI packaging verified: 5 APKs, universal plus one per ABI.")
+          PY
 
       - name: Upload test and lint reports on failure
         if: failure()
@@ -96,18 +127,28 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-      - name: Prepare debug APK artifact
+      - name: Prepare APK artifact
         run: |
           set -euo pipefail
-          apk_name="AppHarbor-debug-v$(date -u +%Y%m%d)-${GITHUB_SHA:0:6}.apk"
-          mkdir -p "${RUNNER_TEMP}/appharbor-artifact"
-          cp app/build/outputs/apk/debug/app-debug.apk \
-            "${RUNNER_TEMP}/appharbor-artifact/${apk_name}"
+          version_name="$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)"
+          artifact_dir="${RUNNER_TEMP}/appharbor-artifact"
+          mkdir -p "${artifact_dir}"
+          for variant in universal arm64-v8a armeabi-v7a x86_64 x86; do
+            cp "app/build/outputs/apk/release/app-${variant}-release-unsigned.apk" \
+              "${artifact_dir}/AppHarbor-v${version_name}-${variant}-unsigned.apk"
+          done
+          cp app/build/outputs/apk/debug/app-universal-debug.apk \
+            "${artifact_dir}/AppHarbor-v${version_name}-debug-universal.apk"
+          apk_count="$(find "${artifact_dir}" -maxdepth 1 -name '*.apk' | wc -l)"
+          if [[ "${apk_count}" -ne 6 ]]; then
+            echo "::error::Expected exactly 6 artifact APKs, found ${apk_count}."
+            exit 1
+          fi
 
-      - name: Upload debug APK artifact
+      - name: Upload APK artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: appharbor-debug-apk
+          name: appharbor-apks
           path: ${{ runner.temp }}/appharbor-artifact/
           if-no-files-found: error
           retention-days: 14
