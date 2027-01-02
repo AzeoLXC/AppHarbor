@@ -222,15 +222,28 @@ class MainActivity : ComponentActivity() {
                         is AppEffect.OpenApp -> openApp(effect.packageName)
                         is AppEffect.OpenAppSettings ->
                             openAppSettings(effect.packageName)
-                        AppEffect.PickApk -> importLauncher.launch(
-                            arrayOf(
-                                "application/vnd.android.package-archive",
-                                "application/octet-stream",
-                                "*/*"
+                        AppEffect.PickApk -> runCatching {
+                            importLauncher.launch(
+                                arrayOf(
+                                    "application/vnd.android.package-archive",
+                                    "application/octet-stream",
+                                    "*/*"
+                                )
                             )
-                        )
-                        AppEffect.CreateExport ->
+                        }.onFailure {
+                            viewModel.importCancelled()
+                            viewModel.message(
+                                "No file picker is available on this device."
+                            )
+                        }
+                        AppEffect.CreateExport -> runCatching {
                             exportLauncher.launch("appharbor-apks.zip")
+                        }.onFailure {
+                            viewModel.exportCancelled()
+                            viewModel.message(
+                                "No file picker is available on this device."
+                            )
+                        }
                     }
                 }
             }
