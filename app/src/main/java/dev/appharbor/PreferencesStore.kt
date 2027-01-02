@@ -95,14 +95,14 @@ class PreferencesStore(context: Context) {
         return if (expired) null else feedback
     }
 
-    fun saveLists(lists: List<SavedList>) {
+    fun saveLists(lists: List<SavedList>): Boolean {
         val array = JSONArray()
         lists.forEach { list ->
             val packages = JSONArray()
             list.packages.forEach(packages::put)
             array.put(JSONObject().put("name", list.name).put("packages", packages))
         }
-        preferences.edit().putString(KEY_SAVED_LISTS, array.toString()).commit()
+        return preferences.edit().putString(KEY_SAVED_LISTS, array.toString()).commit()
     }
 
     private companion object {
