@@ -137,26 +137,60 @@ jobs:
                   print(f"::error title=release validation::{message}")
           PY
 
-      - name: Prepare versioned APK
+      - name: Verify ABI packaging
+        run: |
+          python3 - <<'PY'
+          import glob
+          import os
+          import sys
+          import zipfile
+
+          abis = ["arm64-v8a", "armeabi-v7a", "x86", "x86_64"]
+          out = "app/build/outputs/apk/release"
+          apks = sorted(glob.glob(os.path.join(out, "*.apk")))
+          if len(apks) != 5:
+              sys.exit(f"Expected exactly 5 release APKs, found {len(apks)}: {apks}")
+          for variant in ["universal"] + abis:
+              matches = [p for p in apks if f"-{variant}-release" in os.path.basename(p)]
+              if len(matches) != 1:
+                  sys.exit(f"Expected exactly one {variant} APK, found {matches}")
+              with zipfile.ZipFile(matches[0]) as archive:
+                  found = {
+                      name.split("/")[1]
+                      for name in archive.namelist()
+                      if name.startswith("lib/") and name.count("/") >= 2
+                  }
+              expected = set(abis) if variant == "universal" else {variant}
+              if found != expected:
+                  sys.exit(f"{matches[0]} contains ABIs {sorted(found)}, expected {sorted(expected)}")
+          print("ABI packaging verified: 5 APKs, universal plus one per ABI.")
+          PY
+
+      - name: Prepare versioned APKs
         id: versioned_apk
         run: |
           set -euo pipefail
           release_tag="${RELEASE_TAG}"
-          apk_name="AppHarbor-${release_tag}.apk"
-          mkdir -p "${RUNNER_TEMP}/appharbor-artifact"
-          cp app/build/outputs/apk/release/app-release.apk \
-            "${RUNNER_TEMP}/appharbor-artifact/${apk_name}"
+          artifact_dir="${RUNNER_TEMP}/appharbor-artifact"
+          mkdir -p "${artifact_dir}"
+          for variant in universal arm64-v8a armeabi-v7a x86_64 x86; do
+            cp "app/build/outputs/apk/release/app-${variant}-release.apk" \
+              "${artifact_dir}/AppHarbor-${release_tag}-${variant}.apk"
+          done
+          apk_count="$(find "${artifact_dir}" -maxdepth 1 -name '*.apk' | wc -l)"
+          if [[ "${apk_count}" -ne 5 ]]; then
+            echo "::error::Expected exactly 5 release APKs, found ${apk_count}."
+            exit 1
+          fi
           echo "tag=${release_tag}" >> "${GITHUB_OUTPUT}"
-          echo "name=${apk_name}" >> "${GITHUB_OUTPUT}"
-          stat --printf='- Signed release: %s bytes\n' \
-            "${RUNNER_TEMP}/appharbor-artifact/${apk_name}" \
-            >> "$GITHUB_STEP_SUMMARY"
+          for apk in "${artifact_dir}"/*.apk; do
+            stat --printf='- %n: %s bytes\n' "${apk}" >> "$GITHUB_STEP_SUMMARY"
+          done
 
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ steps.versioned_apk.outputs.tag }}
-          APK_NAME: ${{ steps.versioned_apk.outputs.name }}
         run: |
           set -euo pipefail
           artifact_dir="${RUNNER_TEMP}/appharbor-artifact"
@@ -165,7 +199,7 @@ jobs:
             exit 1
           fi
           gh release create "${RELEASE_TAG}" \
-            "${artifact_dir}/${APK_NAME}" \
+            "${artifact_dir}"/*.apk \
             --repo "${GITHUB_REPOSITORY}" \
             --title "${RELEASE_TAG}" \
             --target "${GITHUB_SHA}" \
