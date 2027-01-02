@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 fun AppIcon(
     packageName: String,
     archivePath: String? = null,
+    iconVersion: Long = 0L,
     loadIcon: suspend (String, String?, Int) -> Bitmap?,
     cachedIcon: (String, String?, Int) -> Bitmap? = { _, _, _ -> null },
     modifier: Modifier = Modifier,
@@ -53,13 +54,14 @@ fun AppIcon(
     val targetPx = remember(size, density) {
         with(density) { size.roundToPx() }
     }
-    val initialIcon = remember(packageName, archivePath, targetPx) {
+    val initialIcon = remember(packageName, archivePath, iconVersion, targetPx) {
         cachedIcon(packageName, archivePath, targetPx)
     }
     val bitmap by produceState<Bitmap?>(
         initialValue = initialIcon,
         packageName,
         archivePath,
+        iconVersion,
         targetPx
     ) {
         value = initialIcon
