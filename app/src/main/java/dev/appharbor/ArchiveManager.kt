@@ -164,9 +164,9 @@ class ArchiveManager(context: Context) {
         output: java.io.OutputStream,
         totalBytes: Long?,
         onProgress: (Float?) -> Unit,
-        alreadyCopied: Long = 0L
+        alreadyCopied: Long = 0L,
+        buffer: ByteArray = ByteArray(COPY_BUFFER_BYTES)
     ): Long {
-        val buffer = ByteArray(COPY_BUFFER_BYTES)
         var copied = alreadyCopied
         while (true) {
             currentCoroutineContext().ensureActive()
@@ -212,6 +212,7 @@ class ArchiveManager(context: Context) {
             runCatching { File(entry.sourcePath).length() }.getOrDefault(0L)
         }
         var copiedBytes = 0L
+        val copyBuffer = ByteArray(COPY_BUFFER_BYTES)
         try {
             ZipOutputStream(
                 BufferedOutputStream(output, COPY_BUFFER_BYTES)
@@ -246,7 +247,8 @@ class ArchiveManager(context: Context) {
                                     zip,
                                     totalBytes,
                                     onProgress,
-                                    alreadyCopied = copiedBytes
+                                    alreadyCopied = copiedBytes,
+                                    buffer = copyBuffer
                                 )
                             }
                             zip.closeEntry()
