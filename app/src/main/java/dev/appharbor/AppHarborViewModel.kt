@@ -386,7 +386,10 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
             result.fold(
                 onSuccess = { (file, details) ->
                     val previous = _state.value.route
-                    if (previous is AppRoute.ArchiveDetails && previous.path != file.absolutePath) {
+                    if (previous is AppRoute.ArchiveDetails &&
+                        previous.path != file.absolutePath &&
+                        BusyOperation.INSTALL !in _state.value.busyOperations
+                    ) {
                         withContext(Dispatchers.IO) { File(previous.path).delete() }
                     }
                     updateState {
