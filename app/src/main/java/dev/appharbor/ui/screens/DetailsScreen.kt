@@ -35,6 +35,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -180,8 +181,12 @@ private fun DetailsContent(
                     if (details.permissions.isEmpty()) {
                         item { EmptyLine("No permissions requested.") }
                     } else {
-                        items(details.permissions, key = { it.name }) { permission ->
-                            PermissionRow(permission, actions)
+                        items(
+                            details.permissions,
+                            key = { it.name },
+                            contentType = { "permission" }
+                        ) { permission ->
+                            PermissionRow(permission, actions, !details.isArchive)
                         }
                     }
                     item {
@@ -193,7 +198,8 @@ private fun DetailsContent(
                     } else {
                         items(
                             details.components,
-                            key = { "${it.type}-${it.name}" }
+                            key = { "${it.type}-${it.name}" },
+                            contentType = { "component" }
                         ) { component ->
                             ComponentRow(component, actions)
                         }
@@ -221,8 +227,12 @@ private fun DetailsContent(
                 if (details.permissions.isEmpty()) {
                     item { EmptyLine("No permissions requested.") }
                 } else {
-                    items(details.permissions, key = { it.name }) { permission ->
-                        PermissionRow(permission, actions)
+                    items(
+                        details.permissions,
+                        key = { it.name },
+                        contentType = { "permission" }
+                    ) { permission ->
+                        PermissionRow(permission, actions, !details.isArchive)
                     }
                 }
                 item {
@@ -234,7 +244,8 @@ private fun DetailsContent(
                 } else {
                     items(
                         details.components,
-                        key = { "${it.type}-${it.name}" }
+                        key = { "${it.type}-${it.name}" },
+                        contentType = { "component" }
                     ) { component ->
                         ComponentRow(component, actions)
                     }
@@ -387,11 +398,14 @@ private fun PackageInfoCard(
     actions: DetailsActions
 ) {
     val app = details.summary
+    val dateFormat = remember {
+        DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
+    }
     SectionCard(title = "Package information") {
         InfoRow("Version", "${app.versionName} (${app.versionCode})")
         if (!details.isArchive) {
-            InfoRow("First installed", formatDateTime(app.firstInstallTime))
-            InfoRow("Last updated", formatDateTime(app.lastUpdateTime))
+            InfoRow("First installed", formatDateTime(app.firstInstallTime, dateFormat))
+            InfoRow("Last updated", formatDateTime(app.lastUpdateTime, dateFormat))
         }
         InfoRow("Split APKs", app.splitApks.size.toString())
         if (details.apkSizeBytes > 0) {
@@ -675,7 +689,8 @@ private fun ComponentsHeader(count: Int) {
 @Composable
 private fun PermissionRow(
     permission: PermissionRecord,
-    actions: DetailsActions
+    actions: DetailsActions,
+    showGrantState: Boolean
 ) {
     Card(
         modifier = Modifier
@@ -711,7 +726,7 @@ private fun PermissionRow(
                 horizontalAlignment = Alignment.End,
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                StatusPill(
+                if (showGrantState) StatusPill(
                     text = if (permission.granted) "Granted" else "Not granted",
                     containerColor = if (permission.granted) {
                         MaterialTheme.colorScheme.secondaryContainer
@@ -808,10 +823,9 @@ private fun formatBytes(bytes: Long): String = when {
     else -> "$bytes B"
 }
 
-private fun formatDateTime(timestamp: Long): String =
+private fun formatDateTime(timestamp: Long, dateFormat: DateFormat): String =
     if (timestamp > 0) {
-        DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
-            .format(Date(timestamp))
+        dateFormat.format(Date(timestamp))
     } else {
         "Unknown"
     }
