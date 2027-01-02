@@ -3,6 +3,7 @@ package dev.appharbor
 import android.app.Application
 import android.graphics.Bitmap
 import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import java.io.File
@@ -303,7 +304,7 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
                             refreshing = false,
                             inventoryError = null,
                             selectedPackages = kept,
-                            selectionMode = state.selectionMode && kept.isNotEmpty()
+                            selectionMode = state.selectionMode
                         )
                     },
                     onFailure = { error ->
@@ -350,6 +351,15 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun importApk(uri: Uri) {
+        if (importJob?.isActive == true) {
+            message("That operation is already running.")
+            return
+        }
+        if (BusyOperation.IMPORT !in _state.value.busyOperations &&
+            !beginOperation(BusyOperation.IMPORT)
+        ) {
+            return
+        }
         importJob = viewModelScope.launch {
             val result = try {
                 runCatchingCancellable {
@@ -421,6 +431,14 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
         pendingExportApps = null
         if (selected.isNullOrEmpty()) {
             endOperation(BusyOperation.EXPORT)
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching {
+                    DocumentsContract.deleteDocument(
+                        getApplication<Application>().contentResolver,
+                        uri
+                    )
+                }
+            }
             message("The export selection is no longer available.")
             return
         }
@@ -481,23 +499,26 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
                 name = name.trim().ifBlank { "Saved list" },
                 packages = selected.toList()
             )
-            preferences.saveLists(updated)
-            updateState { it.copy(savedLists = updated, dialog = null) }
-            message("List saved.")
+            if (preferences.saveLists(updated)) {
+                updateState { it.copy(savedLists = updated, dialog = null) }
+                message("List saved.")
+            } else {
+                message("The list could not be saved. Storage may be full.")
+            }
         } finally {
             endOperation(BusyOperation.SAVE_LIST)
         }
     }
 
     fun requestApplyList(list: SavedList) {
-        val sanitation = if (_state.value.hasLoaded) {
-            UiStateLogic.sanitizeSavedList(
-                list.packages,
-                _state.value.installedPackages.packages
-            )
-        } else {
-            SavedListSanitation(list.packages.distinct(), 0)
+        if (!_state.value.hasLoaded) {
+            message("The app list is still loading. Try again in a moment.")
+            return
         }
+        val sanitation = UiStateLogic.sanitizeSavedList(
+            list.packages,
+            _state.value.installedPackages.packages
+        )
         if (sanitation.keptPackages.isEmpty()) {
             message("None of the packages in \"${list.name}\" are installed.")
             return
@@ -543,9 +564,12 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
         val updated = _state.value.savedLists.filterIndexed { candidate, _ ->
             candidate != index
         }
-        preferences.saveLists(updated)
-        updateState { it.copy(savedLists = updated, dialog = null) }
-        message("List deleted.")
+        if (preferences.saveLists(updated)) {
+            updateState { it.copy(savedLists = updated, dialog = null) }
+            message("List deleted.")
+        } else {
+            message("The list could not be deleted. Storage may be full.")
+        }
     }
 
     fun requestRootAction(
@@ -778,6 +802,20 @@ class AppHarborViewModel(application: Application) : AndroidViewModel(applicatio
             enabled = { it.enabled },
             lastUpdateTime = { it.lastUpdateTime }
         )
+        if (apps === previous.apps) {
+            return copy(
+                shownApps = shown,
+                counts = UiStateLogic.counts(
+                    total = apps.size,
+                    shownSystem = shown.count { it.system },
+                    shownCount = shown.size
+                ),
+                totalSystem = previous.totalSystem,
+                totalUser = previous.totalUser,
+                totalDisabled = previous.totalDisabled,
+                installedPackages = previous.installedPackages
+            )
+        }
         var systemCount = 0
         var disabledCount = 0
         val installed = HashSet<String>(apps.size)
