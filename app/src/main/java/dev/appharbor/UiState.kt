@@ -92,7 +92,9 @@ object UiStateLogic {
         selected: Collection<String>,
         availablePackageNames: Collection<String>
     ): Set<String> {
-        val available = availablePackageNames.toHashSet()
+        val available: Collection<String> =
+            if (availablePackageNames is Set<*>) availablePackageNames
+            else availablePackageNames.toHashSet()
         return selected.filterTo(LinkedHashSet()) { it in available }
     }
 
@@ -100,7 +102,9 @@ object UiStateLogic {
         saved: Collection<String>,
         availablePackageNames: Collection<String>
     ): SavedListSanitation {
-        val available = availablePackageNames.toHashSet()
+        val available: Collection<String> =
+            if (availablePackageNames is Set<*>) availablePackageNames
+            else availablePackageNames.toHashSet()
         val distinct = saved.filter { it.isNotBlank() }.distinct()
         val kept = distinct.filter { it in available }
         return SavedListSanitation(
