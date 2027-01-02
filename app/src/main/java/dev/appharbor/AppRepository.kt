@@ -309,7 +309,7 @@ class AppRepository(context: Context) {
     private companion object {
         const val ICON_CACHE_KB = 16 * 1024
         const val ICON_SIZE_PX = 144
-        val ICON_BUCKETS = listOf(96, 144, 192, 288)
+        val ICON_BUCKETS = listOf(96, 128, 144, 160, 192, 224, 256, 288)
         const val ICON_LOCK_STRIPES = 16
     }
 }
